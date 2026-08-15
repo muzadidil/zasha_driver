@@ -1,0 +1,350 @@
+/// Domain model untuk GET /api/v1/zasha/jastip/orders (guard sanctum_zasha).
+///
+/// Order PRODUK jastip yang masuk ke toko milik mitra. READ-ONLY untuk
+/// Tahap 1 — cuma nampilin daftar + buka detail. Alur bidding ongkir
+/// (mitra ajukan ongkir, dst.) = Tahap 2, JANGAN dibikin di sini.
+///
+/// Parsing defensif (null-safe) — backend boleh saja belum mengirim sebagian
+/// field (mis. `harga_sepakat` sebelum deal, `lat`/`lng` kalau alamat manual).
+/// UI/repo jangan crash kalau field absent. Pola sama dengan
+/// `BiddingOrderMitra` & `ReferralData`.
+class JastipOrder {
+  // Int PK order — dipakai route chat mitra /chat/{id}. 0 kalau backend
+  // belum kirim (build lama) — caller (tombol Chat) disable kalau <= 0.
+  final int id;
+  final String uuid;
+  final String status;
+
+  final JastipPelanggan pelanggan;
+
+  // Lokasi antar (tujuan pelanggan)
+  final String? alamatAntar;
+  final double? lat;
+  final double? lng;
+
+  // Lokasi toko (asal belanja) — untuk tracking map 3-waypoint mitra
+  // (mirip pola bidding: [BiddingOrderMitra.jastipToko]).
+  final double? tokoLat;
+  final double? tokoLng;
+
+  // Isi pesanan
+  final List<JastipOrderItem> items;
+  final int totalProduk;
+
+  // Harga
+  final int hargaAjuan;
+  final int? hargaSepakat;
+  final String? metodeBayar;
+  final String? catatan;
+
+  // Waktu
+  final DateTime? timeoutAt;
+  final DateTime? createdAt;
+
+  // ── Kurir talangan ──────────────────────────────────────────────────────
+  // Order toko boleh diantar mitra LAIN saat pemilik toko sedang mengantar
+  // order lain. Kurir menalangi harga barang ke toko saat jemput.
+  //
+  /// Peran mitra login terhadap order ini: `pemilik_toko` atau `kurir`.
+  /// Satu order bisa muncul di daftar dua mitra sekaligus dengan peran beda —
+  /// menentukan tombol aksi mana yang dirender. Null = backend lama.
+  final String? peran;
+
+  // Sudah dilempar ke kurir, belum ada yang mengambil.
+  final bool menungguKurir;
+  // Pengantarnya mitra lain (bukan pemilik toko).
+  final bool diantarKurirLain;
+  final JastipKurir? kurir;
+  // Nominal yang ditalangi kurir ke toko. Null kalau bukan order kurir.
+  final double? talanganKurir;
+  // Kapan pemilik toko menyerahkan barang + menerima talangan.
+  final DateTime? barangDiserahkanAt;
+
+  /// Berapa pesanan yang sedang dibawa PENGANTAR order ini sekaligus
+  /// (multi-order satu toko — kurir menunggu di toko lalu menerima pesanan
+  /// tambahan dari toko yang sama, diantar satu per satu ala kurir JNT).
+  ///
+  /// Dipakai untuk peringatan LUNAK "kamu sedang membawa N pesanan" — sengaja
+  /// informasi saja, bukan blokir: kurir yang paling tahu kapasitas motornya.
+  /// 1 = normal. Backend lama (field absent) → 1, perilaku lama.
+  final int pesananDibawa;
+
+  const JastipOrder({
+    this.id = 0,
+    required this.uuid,
+    required this.status,
+    required this.pelanggan,
+    required this.items,
+    required this.totalProduk,
+    required this.hargaAjuan,
+    this.hargaSepakat,
+    this.alamatAntar,
+    this.lat,
+    this.lng,
+    this.tokoLat,
+    this.tokoLng,
+    this.metodeBayar,
+    this.catatan,
+    this.timeoutAt,
+    this.createdAt,
+    this.peran,
+    this.menungguKurir = false,
+    this.diantarKurirLain = false,
+    this.kurir,
+    this.talanganKurir,
+    this.barangDiserahkanAt,
+    this.pesananDibawa = 1,
+  });
+
+  /// Mitra login adalah KURIR order ini (bukan pemilik tokonya).
+  /// Backend lama (peran null) selalu berarti pemilik toko — dulu daftar
+  /// pesanan toko memang cuma berisi order milik toko sendiri.
+  bool get sayaKurir => peran == 'kurir';
+
+  /// Total kuantitas seluruh item (untuk ringkasan "N item").
+  int get totalQty => items.fold(0, (sum, it) => sum + it.qty);
+
+  /// Pemilik toko masih harus menyerahkan barang + menerima talangan dari
+  /// kurir sebelum kurir boleh jalan.
+  bool get perluSerahkanBarang =>
+      diantarKurirLain && barangDiserahkanAt == null && status == 'sepakat';
+
+  factory JastipOrder.fromJson(Map<String, dynamic> json) {
+    final rawItems = json['items'];
+    final items = rawItems is List
+        ? rawItems
+            .whereType<Map>()
+            .map((e) => JastipOrderItem.fromJson(e.cast<String, dynamic>()))
+            .toList(growable: false)
+        : const <JastipOrderItem>[];
+
+    return JastipOrder(
+      id: _toInt(json['id']),
+      uuid: (json['uuid'] ?? '') as String,
+      status: (json['status'] ?? '') as String,
+      pelanggan: JastipPelanggan.fromJson(
+        (json['pelanggan'] as Map?)?.cast<String, dynamic>() ?? const {},
+      ),
+      alamatAntar: json['alamat_antar'] as String?,
+      // Backend kirim key 'lokasi_lat'/'lokasi_lng' (lihat
+      // MitraJastipOrderController::presentOrder) — BUKAN 'lat'/'lng'.
+      // Bug lama: field ini selalu null karena baca key yang salah.
+      lat: _toDoubleOrNull(json['lokasi_lat']),
+      lng: _toDoubleOrNull(json['lokasi_lng']),
+      tokoLat: _toDoubleOrNull(json['toko_lat']),
+      tokoLng: _toDoubleOrNull(json['toko_lng']),
+      items: items,
+      totalProduk: _toInt(json['total_produk']),
+      hargaAjuan: _toInt(json['harga_ajuan']),
+      hargaSepakat: _toIntOrNull(json['harga_sepakat']),
+      metodeBayar: json['metode_bayar'] as String?,
+      catatan: json['catatan'] as String?,
+      timeoutAt: _parseDate(json['timeout_at']),
+      createdAt: _parseDate(json['created_at']),
+      // Default false/null supaya build app lama tetap jalan terhadap backend
+      // baru DAN app baru tetap jalan terhadap backend lama (field absent).
+      peran: json['peran'] as String?,
+      menungguKurir: json['menunggu_kurir'] == true,
+      diantarKurirLain: json['diantar_kurir_lain'] == true,
+      kurir: (json['kurir'] as Map?) != null
+          ? JastipKurir.fromJson((json['kurir'] as Map).cast<String, dynamic>())
+          : null,
+      talanganKurir: _toDoubleOrNull(json['talangan_kurir']),
+      barangDiserahkanAt: _parseDate(json['barang_diserahkan_at']),
+      // Clamp minimal 1 supaya UI tidak pernah menampilkan "0 pesanan".
+      pesananDibawa: (_toIntOrNull(json['pesanan_dibawa']) ?? 1).clamp(1, 999),
+    );
+  }
+
+  static int _toInt(dynamic v) {
+    if (v is num) return v.toInt();
+    return int.tryParse(v?.toString() ?? '') ?? 0;
+  }
+
+  static int? _toIntOrNull(dynamic v) {
+    if (v == null) return null;
+    if (v is num) return v.toInt();
+    return int.tryParse(v.toString());
+  }
+
+  static double? _toDoubleOrNull(dynamic v) {
+    if (v == null) return null;
+    if (v is num) return v.toDouble();
+    return double.tryParse(v.toString());
+  }
+
+  static DateTime? _parseDate(dynamic v) {
+    if (v == null) return null;
+    return DateTime.tryParse(v.toString());
+  }
+}
+
+/// Item produk di dalam satu order jastip.
+class JastipOrderItem {
+  final int? produkId;
+  final String nama;
+  final String? fotoUrl;
+  final int qty;
+  final int harga;
+  final int biayaAdmin;
+  final int subtotal;
+  final List<JastipOrderItemVarian> varians;
+
+  const JastipOrderItem({
+    required this.nama,
+    required this.qty,
+    required this.harga,
+    required this.biayaAdmin,
+    required this.subtotal,
+    this.produkId,
+    this.fotoUrl,
+    this.varians = const [],
+  });
+
+  factory JastipOrderItem.fromJson(Map<String, dynamic> json) {
+    final rawVarians = json['varians'];
+    final varians = rawVarians is List
+        ? rawVarians
+            .whereType<Map>()
+            .map((e) => JastipOrderItemVarian.fromJson(e.cast<String, dynamic>()))
+            .toList(growable: false)
+        : const <JastipOrderItemVarian>[];
+
+    return JastipOrderItem(
+      produkId: JastipOrder._toIntOrNull(json['produk_id']),
+      nama: (json['nama'] ?? '') as String,
+      fotoUrl: json['foto_url'] as String?,
+      qty: JastipOrder._toInt(json['qty']),
+      harga: JastipOrder._toInt(json['harga']),
+      biayaAdmin: JastipOrder._toInt(json['biaya_admin']),
+      subtotal: JastipOrder._toInt(json['subtotal']),
+      varians: varians,
+    );
+  }
+}
+
+/// Varian terpilih untuk satu item produk di dalam order jastip
+/// (snapshot dari order_jastip_item_varians — lihat
+/// MitraJastipOrderController::presentOrder).
+class JastipOrderItemVarian {
+  final String namaGroup;
+  final String namaVarian;
+  // Snapshot sub-opsi terpilih pelanggan (mis. "2 sendok"). Null = varian
+  // tanpa sub-opsi (atau order lama sebelum fitur ini).
+  final String? subopsi;
+  final double tambahHarga;
+
+  const JastipOrderItemVarian({
+    required this.namaGroup,
+    required this.namaVarian,
+    this.subopsi,
+    required this.tambahHarga,
+  });
+
+  factory JastipOrderItemVarian.fromJson(Map<String, dynamic> json) {
+    return JastipOrderItemVarian(
+      namaGroup: (json['nama_group'] ?? '') as String,
+      namaVarian: (json['nama_varian'] ?? '') as String,
+      subopsi: json['subopsi'] as String?,
+      tambahHarga: JastipOrder._toDoubleOrNull(json['tambah_harga']) ?? 0,
+    );
+  }
+
+  /// "Saos (2 sendok)" kalau ada sub-opsi.
+  String get label => subopsi == null ? namaVarian : '$namaVarian ($subopsi)';
+}
+
+/// Item hasil penggabungan baris `JastipOrderItem` yang produk + kombinasi
+/// variannya identik (qty & subtotal dijumlah) — dipakai tampilan nota &
+/// PDF supaya rincian tidak pecah jadi baris duplikat kalau pelanggan pesan
+/// item+varian sama lebih dari sekali.
+class JastipGroupedItem {
+  final String nama;
+  final int qty;
+  final List<JastipOrderItemVarian> varians;
+  final int subtotal;
+
+  const JastipGroupedItem({
+    required this.nama,
+    required this.qty,
+    required this.varians,
+    required this.subtotal,
+  });
+}
+
+extension JastipOrderGrouping on JastipOrder {
+  /// Gabungkan [items] yang nama + variannya sama persis. Urutan hasil
+  /// mengikuti kemunculan pertama tiap kombinasi di [items].
+  List<JastipGroupedItem> get groupedItems {
+    final result = <JastipGroupedItem>[];
+    for (final item in items) {
+      final idx = result.indexWhere(
+        (g) => g.nama == item.nama && _sameVarians(g.varians, item.varians),
+      );
+      if (idx >= 0) {
+        final g = result[idx];
+        result[idx] = JastipGroupedItem(
+          nama: g.nama,
+          qty: g.qty + item.qty,
+          varians: g.varians,
+          subtotal: g.subtotal + item.subtotal,
+        );
+      } else {
+        result.add(JastipGroupedItem(
+          nama: item.nama,
+          qty: item.qty,
+          varians: item.varians,
+          subtotal: item.subtotal,
+        ));
+      }
+    }
+    return result;
+  }
+}
+
+bool _sameVarians(
+  List<JastipOrderItemVarian> a,
+  List<JastipOrderItemVarian> b,
+) {
+  if (a.length != b.length) return false;
+  String key(List<JastipOrderItemVarian> v) {
+    final sorted = [...v]
+      ..sort((x, y) =>
+          '${x.namaGroup}:${x.namaVarian}'.compareTo('${y.namaGroup}:${y.namaVarian}'));
+    return sorted
+        .map((e) => '${e.namaGroup}:${e.namaVarian}:${e.subopsi ?? ''}:${e.tambahHarga}')
+        .join('|');
+  }
+
+  return key(a) == key(b);
+}
+
+/// Ref ringan kurir pengganti (mitra lain yang mengantar order toko ini).
+class JastipKurir {
+  final String nama;
+  final String? hp;
+
+  const JastipKurir({required this.nama, this.hp});
+
+  factory JastipKurir.fromJson(Map<String, dynamic> json) {
+    return JastipKurir(
+      nama: (json['nama'] ?? '') as String,
+      hp: json['hp'] as String?,
+    );
+  }
+}
+
+/// Ref ringan pelanggan (nama + hp) untuk order jastip.
+class JastipPelanggan {
+  final String nama;
+  final String? hp;
+
+  const JastipPelanggan({required this.nama, this.hp});
+
+  factory JastipPelanggan.fromJson(Map<String, dynamic> json) {
+    return JastipPelanggan(
+      nama: (json['nama'] ?? '') as String,
+      hp: json['hp'] as String?,
+    );
+  }
+}

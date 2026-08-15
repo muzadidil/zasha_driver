@@ -1,0 +1,77 @@
+name: zasha_driver
+description: "Zasha DRIVER - App jastip/ojek/charter (antar) Zasha v5."
+publish_to: 'none'
+
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.11.4
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  zasha_core:
+    path: ../zasha_core
+
+  cupertino_icons: ^1.0.8
+  flutter_riverpod: ^2.5.1
+  go_router: ^14.0.0
+  dio: ^5.4.0
+  flutter_secure_storage: ^9.0.0
+  shared_preferences: ^2.2.2
+  # Real-time — dart_pusher_channels (bukan pusher_channels_flutter yang
+  # cluster-only). Support custom host → konek ke Laravel Reverb sendiri
+  # (wss://ws.zasha.online:443). Protokol Pusher sama, channel & event identik.
+  dart_pusher_channels: ^1.3.1
+  google_maps_flutter: ^2.6.0
+  geolocator: ^11.0.0
+  # Map picker pakai OpenStreetMap tiles (tanpa Google Maps SDK key) +
+  # autocomplete via proxy backend /v1/zasha/places/*. Sama pola pelanggan.
+  flutter_map: ^7.0.2
+  latlong2: ^0.9.1
+  cached_network_image: ^3.3.1
+  google_fonts: ^6.2.1
+  intl: ^0.19.0
+  url_launcher: ^6.2.5
+  firebase_core: ^2.27.0
+  firebase_messaging: ^14.7.20
+  # RTDB layer (lokasi/chat/notifikasi realtime) — lihat komentar sama di
+  # zasha_mobile/pubspec.yaml. Versi WAJIB sinkron dgn app pelanggan (dan
+  # dgn firebase_core ^2.27.0 di atas) — jangan naikkan sendiri-sendiri.
+  firebase_auth: ^4.17.0
+  firebase_database: ^10.4.0
+  flutter_local_notifications: ^18.0.1
+  image_picker: ^1.1.2
+  audioplayers: ^6.1.0
+  share_plus: ^10.0.0
+  # Export nota PDF (rincian pesanan jastip) — pakai printing utk generate
+  # bytes + share sheet sekaligus, tanpa perlu path_provider manual.
+  pdf: ^3.11.3
+  printing: ^5.13.1
+  flutter_markdown: ^0.7.7+1
+  package_info_plus: ^8.1.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  flutter_launcher_icons: ^0.14.4
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/images/logo.png
+    - assets/images/zs-mark.png
+    - assets/images/zasha_doodle_bg.png
+    - assets/sounds/
+    - assets/legal/
+
+flutter_launcher_icons:
+  android: "launcher_icon"
+  ios: true
+  image_path: "assets/images/logo.png"
+  min_sdk_android: 21
+  adaptive_icon_background: "#0F1B3D"
+  adaptive_icon_foreground: "assets/images/logo.png"
+  remove_alpha_ios: true
