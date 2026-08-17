@@ -189,6 +189,13 @@ class JastipOrderItem {
   final int biayaAdmin;
   final int subtotal;
   final List<JastipOrderItemVarian> varians;
+  // Kategori-driven — badge peringatan buat driver/kurir, murni info
+  // operasional (TIDAK dipakai kalkulasi ongkir). Sub-tugas 3.16.
+  final double? panjang;
+  final double? lebar;
+  final double? tinggi;
+  final bool mudahPecah;
+  final bool makhlukHidup;
 
   const JastipOrderItem({
     required this.nama,
@@ -199,7 +206,16 @@ class JastipOrderItem {
     this.produkId,
     this.fotoUrl,
     this.varians = const [],
+    this.panjang,
+    this.lebar,
+    this.tinggi,
+    this.mudahPecah = false,
+    this.makhlukHidup = false,
   });
+
+  /// True kalau minimal salah satu dimensi terisi — dipakai gate tampilan
+  /// "Ukuran: PxLxT cm" (sub-tugas 3.16).
+  bool get punyaDimensi => panjang != null || lebar != null || tinggi != null;
 
   factory JastipOrderItem.fromJson(Map<String, dynamic> json) {
     final rawVarians = json['varians'];
@@ -219,6 +235,11 @@ class JastipOrderItem {
       biayaAdmin: JastipOrder._toInt(json['biaya_admin']),
       subtotal: JastipOrder._toInt(json['subtotal']),
       varians: varians,
+      panjang: JastipOrder._toDoubleOrNull(json['panjang']),
+      lebar: JastipOrder._toDoubleOrNull(json['lebar']),
+      tinggi: JastipOrder._toDoubleOrNull(json['tinggi']),
+      mudahPecah: json['mudah_pecah'] == true || json['mudah_pecah'] == 1,
+      makhlukHidup: json['makhluk_hidup'] == true || json['makhluk_hidup'] == 1,
     );
   }
 }

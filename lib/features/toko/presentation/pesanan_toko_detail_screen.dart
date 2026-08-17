@@ -1607,6 +1607,66 @@ class _ItemPesananCardState extends State<_ItemPesananCard> {
 /// baris per varian (jangan digabung koma) diikuti subtotal per item, lalu
 /// footer Total Produk / Ongkir / Grand Total. Item dengan produk + varian
 /// identik sudah digabung qty-nya lewat [JastipOrderGrouping.groupedItems].
+/// Banner ringkasan sifat barang (mudah pecah/makhluk hidup) untuk order
+/// jastip multi-item — badge peringatan operasional buat driver/kurir,
+/// digabung jadi satu ringkasan (bukan per baris item) karena satu order
+/// bisa punya banyak produk dengan sifat berbeda. Sub-tugas 3.16.
+class _SifatBarangSummary extends StatelessWidget {
+  final List<JastipOrderItem> items;
+  const _SifatBarangSummary({required this.items});
+
+  static bool hasSifat(List<JastipOrderItem> items) =>
+      items.any((i) => i.mudahPecah || i.makhlukHidup);
+
+  @override
+  Widget build(BuildContext context) {
+    final totalQty = items.fold<int>(0, (sum, i) => sum + i.qty);
+    final pecahQty = items
+        .where((i) => i.mudahPecah)
+        .fold<int>(0, (sum, i) => sum + i.qty);
+    final hidupQty = items
+        .where((i) => i.makhlukHidup)
+        .fold<int>(0, (sum, i) => sum + i.qty);
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppColors.gold.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppColors.gold.withValues(alpha: 0.3)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (pecahQty > 0)
+            Text(
+              '⚠️ $pecahQty dari $totalQty barang mudah pecah — hati-hati saat membawa.',
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: AppColors.slate800,
+              ),
+            ),
+          if (hidupQty > 0)
+            Padding(
+              padding: EdgeInsets.only(top: pecahQty > 0 ? 4 : 0),
+              child: Text(
+                '🌱 $hidupQty dari $totalQty barang makhluk hidup — jangan ditindih/dibalik.',
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.slate800,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 class _NotaList extends StatelessWidget {
   final JastipOrder order;
   const _NotaList({required this.order});
@@ -1621,6 +1681,10 @@ class _NotaList extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (_SifatBarangSummary.hasSifat(order.items)) ...[
+          _SifatBarangSummary(items: order.items),
+          const SizedBox(height: 10),
+        ],
         for (var i = 0; i < grouped.length; i++) ...[
           _itemBlock(i + 1, grouped[i]),
           if (i != grouped.length - 1)
