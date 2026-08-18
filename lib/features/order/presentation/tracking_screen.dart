@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
-import 'package:google_maps_flutter/google_maps_flutter.dart' as gmap;
 import 'package:latlong2/latlong.dart' as ll;
 import 'package:url_launcher/url_launcher.dart';
 import '../../../core/config/polling_config.dart';
@@ -241,8 +240,9 @@ class _TrackingScreenState extends ConsumerState<TrackingScreen>
 
 /// Google Map in-app: posisi mitra pakai blue dot bawaan Google Maps
 /// (realtime dari GPS lokal — sumber sama dengan yang dikirim ke pelanggan),
-/// marker pelanggan, rute Google Directions. Kamera auto-follow posisi mitra;
-/// geser manual mematikan follow, tombol recenter menyalakannya lagi.
+/// marker pelanggan, rute OSRM. Kamera auto-follow posisi mitra; geser
+/// manual mematikan follow, tombol recenter menyalakannya lagi. Dipakai
+/// generik lewat `RouteTrackingMap` (zasha_core, 18 Agustus 2026, bug-3).
 class _TrackingMap extends ConsumerStatefulWidget {
   final BiddingOrderMitra order;
   const _TrackingMap({required this.order});
@@ -252,306 +252,63 @@ class _TrackingMap extends ConsumerStatefulWidget {
 }
 
 class _TrackingMapState extends ConsumerState<_TrackingMap> {
-  gmap.GoogleMapController? _mapCtrl;
-  List<gmap.LatLng>? _route;
-  ll.LatLng? _lastRouteOrigin;
-  bool _routeFetching = false;
-  bool _follow = true;
-  bool _didInitialFit = false;
-  // True selama kita sendiri yang menggerakkan kamera — supaya
-  // onCameraMoveStarted bisa bedakan gesture user vs animasi program.
-  bool _programmaticMove = false;
-  gmap.BitmapDescriptor? _storeIcon;
-  gmap.BitmapDescriptor? _pelangganIcon;
-
   // Seed instan dari cache OS (Geolocator.getLastKnownPosition) — dipakai
   // sebagai driverPos SEMENTARA selagi locationTrackingController menunggu
   // fix GPS pertamanya sendiri (yang selalu mulai dari null tiap kali
-  // start() dipanggil, lihat LocationTrackingController.start). Tanpa ini,
-  // polyline & marker mitra kosong total di beberapa detik pertama setelah
-  // order di-accept / screen dibuka.
+  // start() dipanggil). Tanpa ini, polyline & marker mitra kosong total di
+  // beberapa detik pertama setelah order di-accept / screen dibuka.
   ll.LatLng? _seedPosition;
-
-  static const _distance = ll.Distance();
-  static const double _routeRecalcMinMeters = 200;
-  // Default center Gresik — dipakai kalau lokasi pelanggan belum ada.
-  static const _fallbackCenter = gmap.LatLng(-7.1566, 112.6551);
 
   @override
   void initState() {
     super.initState();
-    storeMarkerIcon().then((icon) {
-      if (mounted) setState(() => _storeIcon = icon);
-    });
-    destinationMarkerIcon().then((icon) {
-      if (mounted) setState(() => _pelangganIcon = icon);
-    });
     Geolocator.getLastKnownPosition().then((pos) {
       if (!mounted || pos == null) return;
-      // Cuma buat tampilan (marker + fallback garis lurus) — TIDAK fetch
-      // rute di sini biar tidak dobel call. Request rute asli tetap nunggu
-      // posisi live pertama dari locationTrackingController (lihat
-      // ref.listen di build()).
-      setState(() {
-        _seedPosition = ll.LatLng(pos.latitude, pos.longitude);
-      });
+      setState(() => _seedPosition = ll.LatLng(pos.latitude, pos.longitude));
     });
   }
 
-  gmap.LatLng? get _customerPos {
+  ll.LatLng? get _customer {
     final lat = widget.order.lokasiLat;
     final lng = widget.order.lokasiLng;
     if (lat == null || lng == null) return null;
-    return gmap.LatLng(lat, lng);
+    return ll.LatLng(lat, lng);
   }
 
   /// Titik penjemputan/belanja (kategori jastip/kurir) — null untuk
   /// kategori biasa. Kalau ada, rute jadi 3 waypoint: mitra → pickup →
-  /// pelanggan, plus marker oranye di peta.
-  gmap.LatLng? get _pickupPos {
+  /// pelanggan, plus marker origin di peta.
+  ll.LatLng? get _pickup {
     final lat = widget.order.pickupLat;
     final lng = widget.order.pickupLng;
     if (lat == null || lng == null) return null;
-    return gmap.LatLng(lat, lng);
-  }
-
-  /// Fetch rute Google Directions — waypoint: driver (kalau posisinya
-  /// tersedia) → [pickup kalau ada] → pelanggan. Rute TETAP diambil dari
-  /// pickup→pelanggan walau posisi GPS mitra belum ada (izin lokasi belum
-  /// diberikan / GPS lambat) — sebelumnya method ini cuma pernah dipanggil
-  /// dari listener posisi live, jadi tanpa GPS mitra, rute (bahkan garis
-  /// putus-putus fallback) tidak pernah muncul sama sekali. Refetch kalau
-  /// driver bergeser >200m dari origin rute terakhir.
-  Future<void> _maybeFetchRoute(ll.LatLng? driver) async {
-    final customer = _customerPos;
-    if (customer == null || _routeFetching) return;
-    final origin = _lastRouteOrigin;
-    if (driver != null &&
-        origin != null &&
-        _distance(origin, driver) < _routeRecalcMinMeters &&
-        _route != null) {
-      return;
-    }
-    if (driver == null && _route != null) return;
-    _routeFetching = true;
-    _lastRouteOrigin = driver;
-    final pickup = _pickupPos;
-    final repo = ref.read(routeRepositoryProvider);
-    final points = await repo.getRoute([
-      ?driver,
-      if (pickup != null) ll.LatLng(pickup.latitude, pickup.longitude),
-      ll.LatLng(customer.latitude, customer.longitude),
-    ]);
-    if (!mounted) {
-      _routeFetching = false;
-      return;
-    }
-    setState(() {
-      _routeFetching = false;
-      if (points != null) {
-        _route = [
-          for (final p in points) gmap.LatLng(p.latitude, p.longitude),
-        ];
-      }
-    });
-  }
-
-  Future<void> _animateTo(gmap.LatLng target, {double zoom = 16}) async {
-    final ctrl = _mapCtrl;
-    if (ctrl == null) return;
-    _programmaticMove = true;
-    await ctrl.animateCamera(
-      gmap.CameraUpdate.newLatLngZoom(target, zoom),
-    );
-  }
-
-  /// Fit bounds driver+pickup+pelanggan sekali di awal (semua titik yang
-  /// tersedia kelihatan). Pickup ikut dihitung kalau order jastip/kurir.
-  Future<void> _initialFit(ll.LatLng? driver) async {
-    if (_didInitialFit || _mapCtrl == null) return;
-    final customer = _customerPos;
-    final points = <gmap.LatLng>[
-      if (driver != null) gmap.LatLng(driver.latitude, driver.longitude),
-      ?_pickupPos,
-      ?customer,
-    ];
-    if (points.length >= 2) {
-      _didInitialFit = true;
-      _programmaticMove = true;
-      double minLat = points.first.latitude, maxLat = points.first.latitude;
-      double minLng = points.first.longitude, maxLng = points.first.longitude;
-      for (final p in points) {
-        if (p.latitude < minLat) minLat = p.latitude;
-        if (p.latitude > maxLat) maxLat = p.latitude;
-        if (p.longitude < minLng) minLng = p.longitude;
-        if (p.longitude > maxLng) maxLng = p.longitude;
-      }
-      await _mapCtrl!.animateCamera(
-        gmap.CameraUpdate.newLatLngBounds(
-          gmap.LatLngBounds(
-            southwest: gmap.LatLng(minLat, minLng),
-            northeast: gmap.LatLng(maxLat, maxLng),
-          ),
-          72,
-        ),
-      );
-    } else if (customer != null) {
-      _didInitialFit = true;
-      await _animateTo(customer, zoom: 15);
-    }
+    return ll.LatLng(lat, lng);
   }
 
   @override
   Widget build(BuildContext context) {
-    final driverLl = ref.watch(
-      locationTrackingControllerProvider.select((s) => s.lastPosition),
-    );
-
-    // Posisi driver berubah → follow kamera (kalau follow aktif) + cek rute.
-    ref.listen<ll.LatLng?>(
-      locationTrackingControllerProvider.select((s) => s.lastPosition),
-      (prev, next) {
-        if (next == null) return;
-        _maybeFetchRoute(next);
-        if (!_didInitialFit) {
-          _initialFit(next);
-        } else if (_follow) {
-          _animateTo(gmap.LatLng(next.latitude, next.longitude));
-        }
-      },
-    );
-
-    final customer = _customerPos;
-    final effectiveDriverLl = driverLl ?? _seedPosition;
-    final driverPos = effectiveDriverLl == null
-        ? null
-        : gmap.LatLng(effectiveDriverLl.latitude, effectiveDriverLl.longitude);
-
-    // Rute tetap diambil dari pickup/pelanggan walau GPS mitra belum ada
-    // (lihat docblock _maybeFetchRoute) — panggil eager di build(), bukan
-    // cuma nunggu listener posisi live yang bisa tidak pernah trigger.
-    if (_route == null && !_routeFetching) {
-      _maybeFetchRoute(effectiveDriverLl);
+    final driver = ref.watch(
+          locationTrackingControllerProvider.select((s) => s.lastPosition),
+        ) ??
+        _seedPosition;
+    final pickup = _pickup;
+    final customer = _customer;
+    final waypoints = [
+      if (pickup != null) pickup,
+      if (customer != null) customer,
+    ];
+    if (waypoints.isEmpty) {
+      return const ColoredBox(color: AppColors.slate200);
     }
-
-    final pickup = _pickupPos;
-
-    final markers = <gmap.Marker>{
-      if (customer != null)
-        gmap.Marker(
-          markerId: const gmap.MarkerId('pelanggan'),
-          position: customer,
-          icon: _pelangganIcon ??
-              gmap.BitmapDescriptor.defaultMarkerWithHue(
-                gmap.BitmapDescriptor.hueRed,
-              ),
-          infoWindow: gmap.InfoWindow(
-            title: widget.order.pelanggan.nama,
-            snippet: widget.order.alamat ?? widget.order.alamatArea,
-          ),
-        ),
-      // Titik penjemputan/belanja (kategori jastip/kurir) — oranye, sama
-      // konvensi warna dengan RouteTrackingMap (toko = hueOrange).
-      if (pickup != null)
-        gmap.Marker(
-          markerId: const gmap.MarkerId('pickup'),
-          position: pickup,
-          icon: _storeIcon ??
-              gmap.BitmapDescriptor.defaultMarkerWithHue(
-                gmap.BitmapDescriptor.hueOrange,
-              ),
-          infoWindow: gmap.InfoWindow(
-            title: 'Penjemputan / Belanja',
-            snippet: widget.order.alamatPickup,
-          ),
-        ),
-    };
-
-    final polylines = <gmap.Polyline>{
-      if (_route != null && _route!.length >= 2)
-        gmap.Polyline(
-          polylineId: const gmap.PolylineId('rute'),
-          points: _route!,
-          width: 5,
-          color: AppColors.navy,
-          startCap: gmap.Cap.roundCap,
-          endCap: gmap.Cap.roundCap,
-        )
-      else if (customer != null && (driverPos != null || pickup != null))
-        // Fallback garis lurus tipis selama rute Google Directions belum
-        // ada — lewat titik penjemputan dulu kalau ada. Tetap digambar
-        // walau posisi GPS mitra belum tersedia (pickup → pelanggan saja).
-        gmap.Polyline(
-          polylineId: const gmap.PolylineId('rute-lurus'),
-          points: [?driverPos, ?pickup, customer],
-          width: 3,
-          color: AppColors.navy.withValues(alpha: 0.45),
-          patterns: [gmap.PatternItem.dash(24), gmap.PatternItem.gap(12)],
-        ),
-    };
-
-    return Stack(
-      children: [
-        gmap.GoogleMap(
-          initialCameraPosition: gmap.CameraPosition(
-            target: customer ?? _fallbackCenter,
-            zoom: 14.5,
-          ),
-          onMapCreated: (c) {
-            _mapCtrl = c;
-            _initialFit(effectiveDriverLl);
-          },
-          markers: markers,
-          polylines: polylines,
-          // Blue dot bawaan Google Maps untuk posisi mitra sendiri — sama
-          // pola dengan zasha_mobile (OrderFlowMap / matched_screen.dart).
-          myLocationEnabled: true,
-          myLocationButtonEnabled: false,
-          zoomControlsEnabled: false,
-          mapToolbarEnabled: false,
-          compassEnabled: false,
-          onCameraMoveStarted: () {
-            // Gesture user (bukan animasi program) → matikan follow.
-            if (!_programmaticMove && _follow) {
-              setState(() => _follow = false);
-            }
-          },
-          onCameraIdle: () => _programmaticMove = false,
-        ),
-        // Tombol recenter — muncul saat follow mati (user geser peta).
-        if (!_follow)
-          Positioned(
-            right: 14,
-            bottom: MediaQuery.sizeOf(context).height * 0.42 + 16,
-            child: Material(
-              color: Colors.white,
-              shape: const CircleBorder(),
-              elevation: 4,
-              child: InkWell(
-                customBorder: const CircleBorder(),
-                onTap: () {
-                  setState(() => _follow = true);
-                  final d = ref
-                      .read(locationTrackingControllerProvider)
-                      .lastPosition;
-                  if (d != null) {
-                    _animateTo(gmap.LatLng(d.latitude, d.longitude));
-                  } else if (customer != null) {
-                    _animateTo(customer, zoom: 15);
-                  }
-                },
-                child: const Padding(
-                  padding: EdgeInsets.all(11),
-                  child: Icon(
-                    Icons.my_location_rounded,
-                    color: AppColors.navy,
-                    size: 22,
-                  ),
-                ),
-              ),
-            ),
-          ),
+    return RouteTrackingMap(
+      waypoints: waypoints,
+      labels: [
+        if (pickup != null) 'Penjemputan / Belanja',
+        if (customer != null) widget.order.pelanggan.nama,
       ],
+      driverLocation: driver,
+      followDriverCamera: true,
+      initialZoom: 14.5,
     );
   }
 }

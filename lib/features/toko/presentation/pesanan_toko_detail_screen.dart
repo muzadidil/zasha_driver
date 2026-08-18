@@ -12,7 +12,6 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/config/polling_config.dart';
 import '../../../core/location/location_tracking_controller.dart';
-import '../../../shared/widgets/route_tracking_map.dart';
 import '../../order/presentation/widgets/order_action_sheets.dart';
 import '../data/jastip_repository.dart';
 import '../data/toko_settings_repository.dart';
@@ -562,7 +561,16 @@ class _PesananTokoDetailScreenState
     }
 
     // ── NEGO: indikator menunggu ───────────────────────────────────────────
+    // Dua kondisi BEDA yang sebelumnya dobel-pakai 1 pesan sama (bug-2
+    // rekomendasi #4, 18 Agustus 2026) — MENYESATKAN karena pesan lama
+    // ("menunggu konfirmasi PELANGGAN") tetap tampil padahal pelanggan
+    // SUDAH konfirmasi ongkir; yang sebenarnya ditunggu adalah KURIR
+    // relay (order dilempar karena toko sedang sibuk). Status ini juga
+    // TIDAK akan pernah lanjut ke "Diambil" — order relay loncat
+    // langsung ke `sepakat` begitu ada kurir yang tap "Ambil", bukan
+    // via status `diambil` (legacy FCFS, tidak dipakai alur produk ini).
     if (s.contains('nego')) {
+      final menungguKurir = order.menungguKurir;
       return SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
@@ -574,9 +582,9 @@ class _PesananTokoDetailScreenState
               border: Border.all(
                   color: AppColors.navy.withValues(alpha: 0.15)),
             ),
-            child: const Row(
+            child: Row(
               children: [
-                SizedBox(
+                const SizedBox(
                   width: 18,
                   height: 18,
                   child: CircularProgressIndicator(
@@ -584,11 +592,13 @@ class _PesananTokoDetailScreenState
                     color: AppColors.slate800,
                   ),
                 ),
-                SizedBox(width: 12),
+                const SizedBox(width: 12),
                 Expanded(
                   child: Text(
-                    'Menunggu konfirmasi pelanggan…',
-                    style: TextStyle(
+                    menungguKurir
+                        ? 'Menunggu kurir mengambil pesanan…'
+                        : 'Menunggu konfirmasi pelanggan…',
+                    style: const TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w700,
                       color: AppColors.slate800,
