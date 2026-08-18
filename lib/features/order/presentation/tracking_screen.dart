@@ -293,10 +293,7 @@ class _TrackingMapState extends ConsumerState<_TrackingMap> {
         _seedPosition;
     final pickup = _pickup;
     final customer = _customer;
-    final waypoints = [
-      if (pickup != null) pickup,
-      if (customer != null) customer,
-    ];
+    final waypoints = [?pickup, ?customer];
     if (waypoints.isEmpty) {
       return const ColoredBox(color: AppColors.slate200);
     }
