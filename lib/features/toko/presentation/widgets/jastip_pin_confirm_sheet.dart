@@ -88,13 +88,30 @@ class _JastipPinConfirmSheetState
         _success = true;
       });
     } on ApiException catch (e) {
-      // 422 (status bukan berjalan / saldo kurang) — saldo & status TIDAK
-      // berubah. Tampilkan pesan backend apa adanya.
+      // Guard anti-dobel-potong backend: kalau order TERNYATA sudah
+      // 'selesai' (mis. dobel-tap, atau sheet kebuka ulang setelah order
+      // sudah dikonfirmasi lewat request sebelumnya), jangan tampilkan
+      // pesan error teknis mentah — order-nya memang sudah beres, komisi
+      // sudah kepotong sekali dengan benar. Tampilkan sebagai sukses saja.
+      final sudahSelesai = e.message.contains("Status saat ini: 'selesai'");
       if (mounted) {
-        setState(() {
-          _submitting = false;
-          _error = e.message;
-        });
+        if (sudahSelesai) {
+          container.invalidate(walletProvider);
+          container
+              .read(jastipDetailProvider(widget.uuid).notifier)
+              .applyStatus('selesai');
+          setState(() {
+            _submitting = false;
+            _success = true;
+          });
+        } else {
+          // 422 lain (status belum berjalan / saldo kurang, dll) — saldo &
+          // status TIDAK berubah. Tampilkan pesan backend apa adanya.
+          setState(() {
+            _submitting = false;
+            _error = e.message;
+          });
+        }
       }
     } catch (_) {
       if (mounted) {
