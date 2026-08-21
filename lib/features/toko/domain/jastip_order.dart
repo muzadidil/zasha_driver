@@ -181,6 +181,13 @@ class JastipOrder {
 
 /// Item produk di dalam satu order jastip.
 class JastipOrderItem {
+  // Case-19 — id row OrderJastipItem, WAJIB ada supaya kurir bisa ajukan
+  // koreksi harga per item (PATCH .../items/{id}/harga). Nullable cuma
+  // untuk jaga-jaga respons lama yang belum kirim field ini — di alur
+  // baru selalu terisi.
+  final int? id;
+  final int? warungId;
+  final String? warungNama;
   final int? produkId;
   final String nama;
   final String? fotoUrl;
@@ -196,6 +203,12 @@ class JastipOrderItem {
   final double? tinggi;
   final bool mudahPecah;
   final bool makhlukHidup;
+  // Case-19 — koreksi harga saat belanja. hargaAjuan/statusAjuan null =
+  // belum pernah diajukan. Status: 'pending' (nunggu pelanggan),
+  // 'dikunci' (disetujui/lazy-expired), 'ditolak'.
+  final int? hargaAjuan;
+  final String? statusAjuan;
+  final DateTime? koreksiExpiredAt;
 
   const JastipOrderItem({
     required this.nama,
@@ -203,6 +216,9 @@ class JastipOrderItem {
     required this.harga,
     required this.biayaAdmin,
     required this.subtotal,
+    this.id,
+    this.warungId,
+    this.warungNama,
     this.produkId,
     this.fotoUrl,
     this.varians = const [],
@@ -211,11 +227,28 @@ class JastipOrderItem {
     this.tinggi,
     this.mudahPecah = false,
     this.makhlukHidup = false,
+    this.hargaAjuan,
+    this.statusAjuan,
+    this.koreksiExpiredAt,
   });
 
   /// True kalau minimal salah satu dimensi terisi — dipakai gate tampilan
   /// "Ukuran: PxLxT cm" (sub-tugas 3.16).
   bool get punyaDimensi => panjang != null || lebar != null || tinggi != null;
+
+  /// Status efektif — lazy-expiry SAMA seperti backend
+  /// (OrderJastipItem::statusEfektif()): 'pending' yang koreksiExpiredAt
+  /// sudah lewat dianggap 'dikunci' otomatis tanpa perlu tap apapun.
+  String? get statusAjuanEfektif {
+    if (statusAjuan == 'pending' &&
+        koreksiExpiredAt != null &&
+        DateTime.now().isAfter(koreksiExpiredAt!)) {
+      return 'dikunci';
+    }
+    return statusAjuan;
+  }
+
+  bool get ajuanMasihPending => statusAjuanEfektif == 'pending';
 
   factory JastipOrderItem.fromJson(Map<String, dynamic> json) {
     final rawVarians = json['varians'];
@@ -227,6 +260,9 @@ class JastipOrderItem {
         : const <JastipOrderItemVarian>[];
 
     return JastipOrderItem(
+      id: JastipOrder._toIntOrNull(json['id']),
+      warungId: JastipOrder._toIntOrNull(json['warung_id']),
+      warungNama: json['warung_nama'] as String?,
       produkId: JastipOrder._toIntOrNull(json['produk_id']),
       nama: (json['nama'] ?? '') as String,
       fotoUrl: json['foto_url'] as String?,
@@ -240,6 +276,9 @@ class JastipOrderItem {
       tinggi: JastipOrder._toDoubleOrNull(json['tinggi']),
       mudahPecah: json['mudah_pecah'] == true || json['mudah_pecah'] == 1,
       makhlukHidup: json['makhluk_hidup'] == true || json['makhluk_hidup'] == 1,
+      hargaAjuan: JastipOrder._toIntOrNull(json['harga_ajuan']),
+      statusAjuan: json['status_ajuan'] as String?,
+      koreksiExpiredAt: JastipOrder._parseDate(json['koreksi_expired_at']),
     );
   }
 }

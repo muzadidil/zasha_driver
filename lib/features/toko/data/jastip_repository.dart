@@ -184,6 +184,34 @@ class JastipRepository {
     }
   }
 
+  /// PATCH /v1/zasha/jastip/orders/{uuid}/items/{itemId}/harga
+  ///
+  /// Case-19 — kurir ajukan koreksi harga 1 item saat belanja (harga
+  /// lapangan beda dari snapshot). Backend set status item jadi 'pending'
+  /// + koreksi_expired_at +60 detik, broadcast ke pelanggan. Pola sama
+  /// persis `updatePickupItemHarga` (Jastip Custom, case-32) — JANGAN
+  /// desain ulang state machine, cuma beda endpoint & tipe order.
+  Future<JastipOrder> ajukanHargaItem(
+    String uuid,
+    int itemId,
+    int hargaAjuan,
+  ) async {
+    try {
+      final res = await _dio.patch(
+        Endpoints.jastipAjukanHargaItem(uuid, itemId),
+        data: {'harga_ajuan': hargaAjuan},
+      );
+      final body = res.data;
+      final orderJson = body is Map ? body['order'] : null;
+      if (orderJson is! Map) {
+        throw ApiException('Respons server tidak valid.');
+      }
+      return JastipOrder.fromJson(orderJson.cast<String, dynamic>());
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e, fallback: 'Gagal mengajukan harga baru.');
+    }
+  }
+
   /// Ambil array order dari body secara defensif. Backend envelope di app ini
   /// beragam (`{orders: []}` di bidding, `{data: []}` di kategoris), jadi
   /// terima ketiga bentuk: list langsung, `{data: []}`, atau `{orders: []}`.

@@ -132,6 +132,11 @@ class Endpoints {
   // 'sepakat') — JANGAN reuse Endpoints.confirmPin (bidding) untuk jastip.
   static String jastipConfirmPin(String uuid) =>
       '/v1/zasha/jastip/orders/$uuid/confirm-pin';
+  // PATCH { harga_ajuan } → kurir ajukan koreksi harga 1 item saat belanja
+  // (case-19, harga lapangan beda dari snapshot). Pola sama
+  // updatePickupItemHarga (case-32), beda tipe order.
+  static String jastipAjukanHargaItem(String uuid, int itemId) =>
+      '/v1/zasha/jastip/orders/$uuid/items/$itemId/harga';
 
   // ── Jastip kurir-talangan (sanctum_zasha) ────────────────────────────────
   // Order toko mitra LAIN yang dilempar karena pemiliknya sedang mengantar.

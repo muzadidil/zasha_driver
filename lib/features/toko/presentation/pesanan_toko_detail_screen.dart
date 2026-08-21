@@ -1,12 +1,10 @@
 import 'package:zasha_core/zasha_core.dart';
 import 'dart:async';
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
-import 'package:google_maps_flutter/google_maps_flutter.dart' as gmap;
 import 'package:latlong2/latlong.dart' as ll;
 import 'package:url_launcher/url_launcher.dart';
 
@@ -1042,16 +1040,6 @@ class _KirimOngkirSheetState extends ConsumerState<_KirimOngkirSheet> {
         _gpsLoading = false;
       });
 
-      // Coba estimasi ongkir dari backend — opsional, gagal = silent.
-      try {
-        final est = await ref
-            .read(jastipRepositoryProvider)
-            .getEstimasiOngkir(widget.uuid, lat: pos.latitude, lng: pos.longitude);
-        if (!mounted) return;
-        if (est > 0) setState(() => _ongkir = est < _minOngkir ? _minOngkir : est);
-      } catch (_) {
-        // Endpoint belum ada / gagal — GPS tersimpan, input tidak diubah.
-      }
     } catch (_) {
       if (!mounted) return;
       setState(() {
@@ -1247,16 +1235,6 @@ class _KirimOngkirSheetState extends ConsumerState<_KirimOngkirSheet> {
                     const TextStyle(fontSize: 12, color: Colors.red)),
           ],
 
-          if (widget.pelangganLat != null && widget.pelangganLng != null) ...[
-            const SizedBox(height: 12),
-            _OngkirMapPreview(
-              mitraLat: _lat,
-              mitraLng: _lng,
-              pelangganLat: widget.pelangganLat!,
-              pelangganLng: widget.pelangganLng!,
-            ),
-          ],
-
           const SizedBox(height: 16),
 
           ElevatedButton(
@@ -1337,180 +1315,6 @@ class _StepperButton extends StatelessWidget {
 // tracking, beda dari RouteTrackingMap yang dipakai saat status berjalan.
 // Marker digambar programmatic (pola sama dengan createStoreMarker di
 // route_marker_icons.dart, versi ringkas).
-Future<gmap.BitmapDescriptor> _createDotMarker(
-  Color color,
-  IconData iconData, {
-  double size = 80,
-}) async {
-  final recorder = ui.PictureRecorder();
-  final canvas = Canvas(recorder);
-
-  final bgPaint = Paint()..color = color;
-  canvas.drawCircle(Offset(size / 2, size / 2), size / 2, bgPaint);
-
-  final borderPaint = Paint()
-    ..color = Colors.white
-    ..style = PaintingStyle.stroke
-    ..strokeWidth = size * 0.06;
-  canvas.drawCircle(Offset(size / 2, size / 2), size / 2 - 1, borderPaint);
-
-  final textPainter = TextPainter(textDirection: TextDirection.ltr)
-    ..text = TextSpan(
-      text: String.fromCharCode(iconData.codePoint),
-      style: TextStyle(
-        fontSize: size * 0.55,
-        fontFamily: iconData.fontFamily,
-        package: iconData.fontPackage,
-        color: Colors.white,
-      ),
-    )
-    ..layout();
-  textPainter.paint(
-    canvas,
-    Offset((size - textPainter.width) / 2, (size - textPainter.height) / 2),
-  );
-
-  final image =
-      await recorder.endRecording().toImage(size.toInt(), size.toInt());
-  final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-  return gmap.BitmapDescriptor.bytes(
-    bytes!.buffer.asUint8List(),
-    width: 36,
-    height: 36,
-  );
-}
-
-class _OngkirMapPreview extends StatefulWidget {
-  final double? mitraLat;
-  final double? mitraLng;
-  final double pelangganLat;
-  final double pelangganLng;
-
-  const _OngkirMapPreview({
-    required this.mitraLat,
-    required this.mitraLng,
-    required this.pelangganLat,
-    required this.pelangganLng,
-  });
-
-  @override
-  State<_OngkirMapPreview> createState() => _OngkirMapPreviewState();
-}
-
-class _OngkirMapPreviewState extends State<_OngkirMapPreview> {
-  static const ll.Distance _distanceCalc = ll.Distance();
-
-  gmap.BitmapDescriptor? _mitraIcon;
-  gmap.BitmapDescriptor? _pelangganIcon;
-
-  @override
-  void initState() {
-    super.initState();
-    _createDotMarker(AppColors.navy, Icons.storefront_rounded).then((icon) {
-      if (mounted) setState(() => _mitraIcon = icon);
-    });
-    _createDotMarker(Colors.red, Icons.home_rounded).then((icon) {
-      if (mounted) setState(() => _pelangganIcon = icon);
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final mitraLat = widget.mitraLat;
-    final mitraLng = widget.mitraLng;
-
-    if (mitraLat == null || mitraLng == null) {
-      return Container(
-        height: 140,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: AppColors.bgWash,
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: const Text(
-          'Menunggu lokasi GPS…',
-          style: TextStyle(fontSize: 12, color: AppColors.slate400),
-        ),
-      );
-    }
-
-    final mitraPos = ll.LatLng(mitraLat, mitraLng);
-    final pelangganPos = ll.LatLng(widget.pelangganLat, widget.pelangganLng);
-    final jarakKm = _distanceCalc.as(ll.LengthUnit.Kilometer, mitraPos, pelangganPos);
-
-    final bounds = gmap.LatLngBounds(
-      southwest: gmap.LatLng(
-        mitraLat < widget.pelangganLat ? mitraLat : widget.pelangganLat,
-        mitraLng < widget.pelangganLng ? mitraLng : widget.pelangganLng,
-      ),
-      northeast: gmap.LatLng(
-        mitraLat > widget.pelangganLat ? mitraLat : widget.pelangganLat,
-        mitraLng > widget.pelangganLng ? mitraLng : widget.pelangganLng,
-      ),
-    );
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        ClipRRect(
-          borderRadius: BorderRadius.circular(12),
-          child: SizedBox(
-            height: 140,
-            child: gmap.GoogleMap(
-              initialCameraPosition: gmap.CameraPosition(
-                target: gmap.LatLng(
-                  (mitraLat + widget.pelangganLat) / 2,
-                  (mitraLng + widget.pelangganLng) / 2,
-                ),
-                zoom: 13,
-              ),
-              onMapCreated: (controller) {
-                Future.delayed(const Duration(milliseconds: 200), () {
-                  controller.animateCamera(
-                    gmap.CameraUpdate.newLatLngBounds(bounds, 48),
-                  );
-                });
-              },
-              markers: {
-                if (_mitraIcon != null)
-                  gmap.Marker(
-                    markerId: const gmap.MarkerId('mitra'),
-                    position: gmap.LatLng(mitraLat, mitraLng),
-                    icon: _mitraIcon!,
-                    anchor: const Offset(0.5, 0.5),
-                  ),
-                if (_pelangganIcon != null)
-                  gmap.Marker(
-                    markerId: const gmap.MarkerId('pelanggan'),
-                    position: gmap.LatLng(widget.pelangganLat, widget.pelangganLng),
-                    icon: _pelangganIcon!,
-                    anchor: const Offset(0.5, 0.5),
-                  ),
-              },
-              zoomControlsEnabled: false,
-              myLocationButtonEnabled: false,
-              scrollGesturesEnabled: false,
-              rotateGesturesEnabled: false,
-              tiltGesturesEnabled: false,
-              zoomGesturesEnabled: false,
-              liteModeEnabled: false,
-            ),
-          ),
-        ),
-        const SizedBox(height: 6),
-        Text(
-          'Estimasi jarak ke pelanggan: ${jarakKm.toStringAsFixed(1)} km',
-          style: const TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-            color: AppColors.slate600,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
 // ── Kartu "Item pesanan" gaya nota — accordion, klik header utk buka/tutup.
 // Tiap item (termasuk produk sama dengan kombinasi varian/topping beda)
 // tetap ditampilkan sebagai baris terpisah — _ItemRow sudah handle itu
@@ -1607,6 +1411,225 @@ class _ItemPesananCardState extends State<_ItemPesananCard> {
             duration: const Duration(milliseconds: 200),
             sizeCurve: Curves.easeInOut,
           ),
+          // Case-19 — koreksi harga saat belanja. Cuma tampil saat order
+          // masih bisa dikoreksi (sepakat/berjalan), sama seperti guard
+          // backend ajukanHargaItem().
+          if (order.status == 'sepakat' || order.status == 'berjalan')
+            _KoreksiHargaSection(order: order),
+        ],
+      ),
+    );
+  }
+}
+
+/// Case-19 — kurir ajukan koreksi harga PER ITEM saat harga lapangan beda
+/// dari snapshot. Dikelompokkan per warung (keputusan user 21 Agustus 2026,
+/// lihat case-19) — satu order katalog boleh berisi produk dari beberapa
+/// warung berbeda di toko yang sama (Warung Master).
+///
+/// PORT dari pola case-32 (Jastip Custom, `_editPickupItemHarga` di
+/// order_detail_screen.dart) — state machine/status string SAMA PERSIS
+/// (`pending`/`dikunci`/`ditolak`), cuma beda endpoint & bentuk item
+/// (produk katalog, bukan teks bebas).
+class _KoreksiHargaSection extends ConsumerWidget {
+  final JastipOrder order;
+  const _KoreksiHargaSection({required this.order});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (order.items.isEmpty) return const SizedBox.shrink();
+
+    // Kelompokkan item flat (order.items, PUNYA id) per warungId — beda
+    // dari order.groupedItems yang dipakai _NotaList (gabung qty produk
+    // identik, ID individual hilang, tidak bisa dipakai untuk koreksi
+    // per-item).
+    final byWarung = <int?, List<JastipOrderItem>>{};
+    for (final item in order.items) {
+      byWarung.putIfAbsent(item.warungId, () => []).add(item);
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Divider(height: 24, color: AppColors.slate200),
+          const Text(
+            'Koreksi Harga Belanja',
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w800,
+              color: AppColors.slate800,
+            ),
+          ),
+          const SizedBox(height: 2),
+          const Text(
+            'Kalau harga di lapangan beda dari sini, ajukan harga baru — pelanggan punya 60 detik untuk konfirmasi (diam = otomatis sepakat).',
+            style: TextStyle(fontSize: 11.5, color: AppColors.slate400, height: 1.4),
+          ),
+          const SizedBox(height: 10),
+          for (final entry in byWarung.entries) ...[
+            Text(
+              entry.value.first.warungNama ??
+                  (entry.key != null ? 'Warung #${entry.key}' : 'Warung'),
+              style: const TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                color: AppColors.navy,
+              ),
+            ),
+            const SizedBox(height: 4),
+            for (final item in entry.value)
+              _KoreksiItemRow(order: order, item: item),
+            const SizedBox(height: 8),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _KoreksiItemRow extends ConsumerStatefulWidget {
+  final JastipOrder order;
+  final JastipOrderItem item;
+  const _KoreksiItemRow({required this.order, required this.item});
+
+  @override
+  ConsumerState<_KoreksiItemRow> createState() => _KoreksiItemRowState();
+}
+
+class _KoreksiItemRowState extends ConsumerState<_KoreksiItemRow> {
+  bool _submitting = false;
+
+  Future<void> _ajukanHarga() async {
+    final controller = TextEditingController(text: widget.item.harga.toString());
+    final hargaBaru = await showDialog<int>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Ajukan Harga Baru'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              widget.item.nama,
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Harga sekarang: ${Formatters.rupiah(widget.item.harga)}',
+              style: const TextStyle(fontSize: 12, color: AppColors.slate400),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: controller,
+              keyboardType: TextInputType.number,
+              autofocus: true,
+              decoration: const InputDecoration(
+                labelText: 'Harga baru (Rp)',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Batal'),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              final v = int.tryParse(controller.text.trim());
+              if (v == null || v < 0) return;
+              Navigator.pop(ctx, v);
+            },
+            child: const Text('Ajukan'),
+          ),
+        ],
+      ),
+    );
+
+    if (hargaBaru == null || !mounted) return;
+
+    setState(() => _submitting = true);
+    try {
+      await ref.read(jastipRepositoryProvider).ajukanHargaItem(
+            widget.order.uuid,
+            widget.item.id!,
+            hargaBaru,
+          );
+      if (!mounted) return;
+      await ref
+          .read(jastipDetailProvider(widget.order.uuid).notifier)
+          .silentRefresh();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Harga diajukan, menunggu konfirmasi pelanggan.'),
+      ));
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(e.message)));
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final item = widget.item;
+    final statusEfektif = item.statusAjuanEfektif;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${item.nama} ×${item.qty}',
+                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                ),
+                Text(
+                  Formatters.rupiah(item.harga),
+                  style: const TextStyle(fontSize: 11.5, color: AppColors.slate400),
+                ),
+                if (statusEfektif == 'pending')
+                  Text(
+                    'Diajukan ${Formatters.rupiah(item.hargaAjuan ?? 0)} — menunggu pelanggan',
+                    style: const TextStyle(fontSize: 11, color: AppColors.warning, fontWeight: FontWeight.w600),
+                  )
+                else if (statusEfektif == 'dikunci')
+                  Text(
+                    'Disepakati ${Formatters.rupiah(item.hargaAjuan ?? item.harga)}',
+                    style: const TextStyle(fontSize: 11, color: AppColors.success, fontWeight: FontWeight.w600),
+                  )
+                else if (statusEfektif == 'ditolak')
+                  const Text(
+                    'Ditolak pelanggan — item ini tidak dihitung',
+                    style: TextStyle(fontSize: 11, color: AppColors.danger, fontWeight: FontWeight.w600),
+                  ),
+              ],
+            ),
+          ),
+          if (statusEfektif == null && item.id != null)
+            _submitting
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : IconButton(
+                    onPressed: _ajukanHarga,
+                    tooltip: 'Ajukan harga baru',
+                    icon: const Icon(Icons.edit_outlined, size: 18, color: AppColors.navy),
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                  ),
         ],
       ),
     );
