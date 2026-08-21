@@ -1465,8 +1465,233 @@ class _ItemPesananCardState extends State<_ItemPesananCard> {
           // Case-19 — koreksi harga saat belanja. Cuma tampil saat order
           // masih bisa dikoreksi (sepakat/berjalan), sama seperti guard
           // backend ajukanHargaItem().
-          if (order.status == 'sepakat' || order.status == 'berjalan')
+          if (order.status == 'sepakat' || order.status == 'berjalan') ...[
+            // Case-28 — daftar titik warung + tandai kunjungan. Ditaruh
+            // SEBELUM koreksi harga: kurir butuh tahu "harus ke mana saja"
+            // lebih dulu, baru urusan harga per item di tiap titik.
+            _TitikJemputSection(order: order),
             _KoreksiHargaSection(order: order),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Case-28 — daftar titik warung yang harus disinggahi kurir, gaya timeline.
+///
+/// Mekanika meniru check-in Jastip Custom yang sudah terbukti jalan
+/// (berurutan: titik berikutnya baru bisa ditandai setelah yang sebelumnya
+/// selesai), TAPI tampilannya sengaja dibikin lebih baik — Jastip Custom
+/// memakai kotak polos berjejer tanpa garis penghubung, sulit dibaca
+/// sekilas saat kurir sedang di jalan.
+class _TitikJemputSection extends ConsumerStatefulWidget {
+  final JastipOrder order;
+  const _TitikJemputSection({required this.order});
+
+  @override
+  ConsumerState<_TitikJemputSection> createState() =>
+      _TitikJemputSectionState();
+}
+
+class _TitikJemputSectionState extends ConsumerState<_TitikJemputSection> {
+  String? _submittingKunci;
+
+  Future<void> _tandaiMampir(JastipTitikJemput titik) async {
+    setState(() => _submittingKunci = titik.kunci);
+    try {
+      await ref
+          .read(jastipRepositoryProvider)
+          .kunjungiTitik(widget.order.uuid, titik.kunci);
+      if (!mounted) return;
+      await ref
+          .read(jastipDetailProvider(widget.order.uuid).notifier)
+          .silentRefresh();
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(e.message)));
+    } finally {
+      if (mounted) setState(() => _submittingKunci = null);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final titik = widget.order.titikJemput;
+    // 1 titik = order warung tunggal, tidak perlu daftar kunjungan sama
+    // sekali (sama seperti Jastip Custom yang cuma aktif kalau >1 titik).
+    if (titik.length < 2) return const SizedBox.shrink();
+
+    final sudah = titik.where((t) => t.sudahMampir).length;
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Divider(height: 24, color: AppColors.slate200),
+          Row(
+            children: [
+              const Icon(Icons.route_rounded, size: 18, color: AppColors.navy),
+              const SizedBox(width: 8),
+              const Text(
+                'Titik Belanja',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.slate800,
+                ),
+              ),
+              const Spacer(),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: sudah == titik.length
+                      ? AppColors.success.withValues(alpha: 0.12)
+                      : AppColors.navy.withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Text(
+                  '$sudah/${titik.length} selesai',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    color: sudah == titik.length
+                        ? AppColors.success
+                        : AppColors.navy,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 2),
+          const Text(
+            'Urutan bebas — ini cuma catatan supaya kamu & pelanggan sama-sama tahu sudah sampai mana.',
+            style: TextStyle(fontSize: 11, color: AppColors.slate400, height: 1.4),
+          ),
+          const SizedBox(height: 12),
+          for (var i = 0; i < titik.length; i++)
+            _barisTitik(titik[i], i, i == titik.length - 1),
+        ],
+      ),
+    );
+  }
+
+  Widget _barisTitik(JastipTitikJemput t, int index, bool terakhir) {
+    final selesai = t.sudahMampir;
+    final loading = _submittingKunci == t.kunci;
+    final warna = selesai ? AppColors.success : AppColors.navy;
+
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Rel timeline: bulatan bernomor + garis penghubung ke titik
+          // berikutnya. Ini yang tidak dipunyai tampilan Jastip Custom.
+          Column(
+            children: [
+              Container(
+                width: 26,
+                height: 26,
+                decoration: BoxDecoration(
+                  color: selesai ? AppColors.success : Colors.white,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: warna, width: 2),
+                ),
+                alignment: Alignment.center,
+                child: selesai
+                    ? const Icon(Icons.check_rounded, size: 15, color: Colors.white)
+                    : Text(
+                        '${index + 1}',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                          color: warna,
+                        ),
+                      ),
+              ),
+              if (!terakhir)
+                Expanded(
+                  child: Container(
+                    width: 2,
+                    margin: const EdgeInsets.symmetric(vertical: 2),
+                    color: selesai
+                        ? AppColors.success.withValues(alpha: 0.35)
+                        : AppColors.slate200,
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Padding(
+              padding: EdgeInsets.only(bottom: terakhir ? 0 : 14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    t.label,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: selesai ? AppColors.slate400 : AppColors.slate800,
+                      decoration: selesai ? TextDecoration.lineThrough : null,
+                      decorationColor: AppColors.slate400,
+                    ),
+                  ),
+                  if (t.alamat != null && t.alamat!.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Text(
+                        t.alamat!,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          color: AppColors.slate400,
+                          height: 1.35,
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: 6),
+                  if (selesai)
+                    const Text(
+                      'Sudah mampir',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.success,
+                      ),
+                    )
+                  else
+                    SizedBox(
+                      height: 32,
+                      child: OutlinedButton.icon(
+                        onPressed: loading ? null : () => _tandaiMampir(t),
+                        icon: loading
+                            ? const SizedBox(
+                                width: 13,
+                                height: 13,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(Icons.check_circle_outline, size: 15),
+                        label: const Text('Sudah mampir di sini'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppColors.navy,
+                          side: const BorderSide(color: AppColors.navy),
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          textStyle: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
         ],
       ),
     );

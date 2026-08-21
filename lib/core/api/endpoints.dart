@@ -135,6 +135,11 @@ class Endpoints {
   // PATCH { harga_ajuan } → kurir ajukan koreksi harga 1 item saat belanja
   // (case-19, harga lapangan beda dari snapshot). Pola sama
   // updatePickupItemHarga (case-32), beda tipe order.
+  // POST → kurir tandai sudah mampir di 1 titik warung (case-28).
+  //  = 'w{warung_id}' atau 'toko', ambil apa adanya dari payload
+  // titik_jemput — jangan dibangun ulang di klien.
+  static String jastipKunjungiTitik(String uuid, String kunci) =>
+      '/v1/zasha/jastip/orders/$uuid/titik/$kunci/kunjungi';
   static String jastipAjukanHargaItem(String uuid, int itemId) =>
       '/v1/zasha/jastip/orders/$uuid/items/$itemId/harga';
 

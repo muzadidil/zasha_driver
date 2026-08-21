@@ -212,6 +212,24 @@ class JastipRepository {
     }
   }
 
+  /// POST /v1/zasha/jastip/orders/{uuid}/titik/{kunci}/kunjungi
+  ///
+  /// Case-28 — kurir tandai sudah mampir di 1 titik warung. Idempoten di
+  /// sisi backend, jadi aman kalau tertekan dua kali.
+  Future<JastipOrder> kunjungiTitik(String uuid, String kunci) async {
+    try {
+      final res = await _dio.post(Endpoints.jastipKunjungiTitik(uuid, kunci));
+      final body = res.data;
+      final orderJson = body is Map ? body['order'] : null;
+      if (orderJson is! Map) {
+        throw ApiException('Respons server tidak valid.');
+      }
+      return JastipOrder.fromJson(orderJson.cast<String, dynamic>());
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e, fallback: 'Gagal menandai kunjungan.');
+    }
+  }
+
   /// Ambil array order dari body secara defensif. Backend envelope di app ini
   /// beragam (`{orders: []}` di bidding, `{data: []}` di kategoris), jadi
   /// terima ketiga bentuk: list langsung, `{data: []}`, atau `{orders: []}`.

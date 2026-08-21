@@ -203,19 +203,32 @@ class JastipOrder {
 /// `urutan` cuma untuk penomoran/tampilan — kurir BEBAS mampir dengan
 /// urutan apa pun (keputusan pemilik produk 22 Agustus 2026).
 class JastipTitikJemput {
+  /// Penanda titik dari backend: 'w{warung_id}' atau 'toko'. Dipakai saat
+  /// menandai kunjungan — ambil APA ADANYA dari payload, JANGAN dibangun
+  /// ulang di klien (harus sama persis dengan JastipTitikJemputService).
+  final String kunci;
   final int? warungId;
   final String? warungNama;
+  final String? alamat;
   final double lat;
   final double lng;
   final int urutan;
 
+  /// Null = kurir belum menandai mampir ke titik ini (case-28).
+  final DateTime? visitedAt;
+
   const JastipTitikJemput({
+    required this.kunci,
     required this.lat,
     required this.lng,
     required this.urutan,
     this.warungId,
     this.warungNama,
+    this.alamat,
+    this.visitedAt,
   });
+
+  bool get sudahMampir => visitedAt != null;
 
   String get label => warungNama ?? (warungId != null ? 'Warung #$warungId' : 'Toko');
 
@@ -227,11 +240,14 @@ class JastipTitikJemput {
     if (lat == null || lng == null) return null;
 
     return JastipTitikJemput(
+      kunci: (json['kunci'] ?? '') as String,
       warungId: JastipOrder._toIntOrNull(json['warung_id']),
       warungNama: json['warung_nama'] as String?,
+      alamat: json['alamat'] as String?,
       lat: lat,
       lng: lng,
       urutan: JastipOrder._toInt(json['urutan']),
+      visitedAt: JastipOrder._parseDate(json['visited_at']),
     );
   }
 }
