@@ -29,9 +29,11 @@ import 'pusher_service.dart';
 ///    nampilin order itu auto-rebuild → status update → tombol
 ///    Konfirmasi PIN muncul sendiri.
 ///
-/// JANGAN buang polling existing — Pusher = tambahan, polling fallback
-/// kalau koneksi WS putus / auth gagal. State Pusher (`bool connected`)
-/// expose biar future UI bisa nampilin indicator opsional.
+/// Pusher = jalur UTAMA update realtime (instan). Papan tetap punya
+/// polling fallback ringan 30 detik selama layar visible (lihat
+/// papan_screen.dart, case-27) — pelapis kalau connect/subscribe gagal
+/// diam-diam atau event broadcast tidak nyampai. State Pusher
+/// (`bool connected`) expose biar future UI bisa nampilin indicator.
 class PusherController extends Notifier<bool> {
   int? _previousMitraId;
 
@@ -41,6 +43,10 @@ class PusherController extends Notifier<bool> {
   Timer? _orderBaruDebounce;
 
   static const Duration _kOrderBaruDebounce = Duration(milliseconds: 1500);
+
+  // Retry fetch daftar kategori (case-27): 3 percobaan, jeda 2s lalu 4s.
+  static const int _kKategoriMaxAttempt = 3;
+  static const Duration _kKategoriRetryBaseDelay = Duration(seconds: 2);
 
   bool _disposeRegistered = false;
 
@@ -91,8 +97,9 @@ class PusherController extends Notifier<bool> {
         onJastipOrderBaru: _handleJastipOrderBaru,
       );
       // Subscribe board kategori channels supaya OrderBaru nongol tanpa
-      // refresh manual. Gagal fetch kategori → [] → skip subscribe (tidak
-      // crash, polling 3 detik tetap nutup gap).
+      // refresh manual. Gagal fetch kategori (sudah di-retry 3x) → [] →
+      // skip subscribe, tidak crash; board masih tertutup polling fallback
+      // 30 detik di papan_screen.dart (case-27).
       final ids = await _fetchKategoriIds();
       if (ids.isNotEmpty) {
         await PusherService.instance.subscribeKategoriBoard(
@@ -288,28 +295,40 @@ class PusherController extends Notifier<bool> {
     _orderBaruDebounce?.cancel();
     _orderBaruDebounce = Timer(_kOrderBaruDebounce, () {
       debugPrint('Pusher → OrderBaru: silentRefresh board (debounced)');
-      // Error di-swallow — sama seperti polling, data lama tetap tampil.
+      // Error di-swallow — data lama tetap tampil, polling fallback nutup.
       ref.read(boardProvider.notifier).silentRefresh().catchError((_) {});
     });
   }
 
   /// Fetch semua ID kategori aktif dari GET /v1/kategoris (public, cached
   /// 5 menit di backend). Dipakai untuk menentukan channel yang di-subscribe.
-  /// Gagal → return [] agar caller skip subscribe (tidak crash app).
+  ///
+  /// Case-27: dulu sekali gagal (network hiccup sesaat saat app baru buka)
+  /// = subscribe board di-skip SELAMANYA sampai app di-force-close. Sekarang
+  /// di-retry 3x dengan backoff dulu; kalau tetap gagal baru return []
+  /// (caller skip subscribe, board mengandalkan polling fallback).
   Future<List<int>> _fetchKategoriIds() async {
-    try {
-      final dio = ApiClient.createDio();
-      final res = await dio.get(Endpoints.kategoris);
-      final data = (res.data['data'] as List? ?? const []);
-      return data
-          .whereType<Map>()
-          .map((k) => (k['id'] as num?)?.toInt())
-          .whereType<int>()
-          .toList(growable: false);
-    } catch (e) {
-      debugPrint('PusherController: gagal fetch kategori: $e');
-      return [];
+    for (var attempt = 1; attempt <= _kKategoriMaxAttempt; attempt++) {
+      try {
+        final dio = ApiClient.createDio();
+        final res = await dio.get(Endpoints.kategoris);
+        final data = (res.data['data'] as List? ?? const []);
+        return data
+            .whereType<Map>()
+            .map((k) => (k['id'] as num?)?.toInt())
+            .whereType<int>()
+            .toList(growable: false);
+      } catch (e) {
+        debugPrint(
+          'PusherController: gagal fetch kategori (percobaan $attempt): $e',
+        );
+        if (attempt == _kKategoriMaxAttempt) return const [];
+        await Future<void>.delayed(
+          Duration(seconds: _kKategoriRetryBaseDelay.inSeconds * attempt),
+        );
+      }
     }
+    return const [];
   }
 }
 

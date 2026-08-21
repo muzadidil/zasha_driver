@@ -1,4 +1,5 @@
 import 'package:zasha_core/zasha_core.dart';
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -20,7 +21,19 @@ import '../domain/toko_profil.dart';
 /// tidak numpuk 3 card toko sekaligus): tombol "Kelola Produk" + toggle
 /// mini "Toko Buka/Tutup". Keduanya cuma tampil di sini (bukan lagi di
 /// Papan) supaya semua urusan toko ngumpul 1 tempat.
-class PesananTokoScreen extends ConsumerWidget {
+///
+/// Realtime (case-27, sama root cause dengan Papan Jastip): update list
+/// SEBELUMNYA cuma bergantung `ref.invalidate(jastipOrdersProvider)` dari
+/// event Pusher channel notif mitra (`JastipOrderBaru`/`OrderSepakat`/dst
+/// di `pusher_controller.dart`) — layar ini tadinya `ConsumerWidget` polos
+/// TANPA initState refresh, TANPA app-resume refresh, TANPA polling apa
+/// pun. Kalau subscribe/connect Pusher awal gagal diam-diam (root cause
+/// yang sama seperti Papan), pesanan baru tidak pernah muncul sampai
+/// mitra pull-to-refresh manual atau force-close app. Sekarang dikonversi
+/// jadi StatefulWidget dengan refresh saat dibuka/resume + polling
+/// fallback ringan 30 detik selama layar visible — Pusher tetap jalur
+/// utama (instan), polling cuma pelapis.
+class PesananTokoScreen extends ConsumerStatefulWidget {
   // false kalau dipasang sebagai tab root shell Jastip (/jastip/toko) — tidak
   // ada halaman sebelumnya untuk di-pop di sana. true (default) untuk
   // pemakaian push-route lama dari Papan Umum (/toko/pesanan).
@@ -28,20 +41,62 @@ class PesananTokoScreen extends ConsumerWidget {
   const PesananTokoScreen({super.key, this.showBackButton = true});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<PesananTokoScreen> createState() => _PesananTokoScreenState();
+}
+
+class _PesananTokoScreenState extends ConsumerState<PesananTokoScreen>
+    with WidgetsBindingObserver {
+  Timer? _fallbackTimer;
+  static const Duration _kFallbackInterval = Duration(seconds: 30);
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _startFallbackPolling();
+  }
+
+  @override
+  void dispose() {
+    _fallbackTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      ref.invalidate(jastipOrdersProvider(null));
+      _startFallbackPolling();
+    } else {
+      _fallbackTimer?.cancel();
+      _fallbackTimer = null;
+    }
+  }
+
+  void _startFallbackPolling() {
+    _fallbackTimer?.cancel();
+    _fallbackTimer = Timer.periodic(_kFallbackInterval, (_) {
+      if (!mounted) return;
+      ref.invalidate(jastipOrdersProvider(null));
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final async = ref.watch(jastipOrdersProvider(null));
 
     return Scaffold(
       backgroundColor: AppColors.bgWash,
       appBar: AppBar(
         title: const Text('Pesanan Toko'),
-        leading: showBackButton
+        leading: widget.showBackButton
             ? IconButton(
                 icon: const Icon(Icons.arrow_back_rounded),
                 onPressed: () => context.pop(),
               )
             : null,
-        automaticallyImplyLeading: showBackButton,
+        automaticallyImplyLeading: widget.showBackButton,
         actions: const [
           _PengaturanTokoButton(),
           _TokoAktifMiniToggle(),

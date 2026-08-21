@@ -29,6 +29,11 @@ class JastipOrder {
 
   // Isi pesanan
   final List<JastipOrderItem> items;
+
+  /// Case-28 — semua titik jemput (warung) yang harus disinggahi kurir.
+  /// Kosong = backend lama / order non-katalog; peta jatuh balik ke
+  /// [tokoLat]/[tokoLng] (anchor tunggal) seperti perilaku sebelumnya.
+  final List<JastipTitikJemput> titikJemput;
   final int totalProduk;
 
   // Harga
@@ -75,6 +80,7 @@ class JastipOrder {
     required this.status,
     required this.pelanggan,
     required this.items,
+    this.titikJemput = const [],
     required this.totalProduk,
     required this.hargaAjuan,
     this.hargaSepakat,
@@ -133,6 +139,15 @@ class JastipOrder {
       lng: _toDoubleOrNull(json['lokasi_lng']),
       tokoLat: _toDoubleOrNull(json['toko_lat']),
       tokoLng: _toDoubleOrNull(json['toko_lng']),
+      // Case-28 — N titik jemput. Backend lama tidak mengirim field ini,
+      // hasilnya list kosong dan peta otomatis jatuh balik ke tokoLat/Lng.
+      titikJemput: json['titik_jemput'] is List
+          ? (json['titik_jemput'] as List)
+              .whereType<Map>()
+              .map((e) => JastipTitikJemput.fromJson(e.cast<String, dynamic>()))
+              .whereType<JastipTitikJemput>()
+              .toList(growable: false)
+          : const <JastipTitikJemput>[],
       items: items,
       totalProduk: _toInt(json['total_produk']),
       hargaAjuan: _toInt(json['harga_ajuan']),
@@ -176,6 +191,48 @@ class JastipOrder {
   static DateTime? _parseDate(dynamic v) {
     if (v == null) return null;
     return DateTime.tryParse(v.toString());
+  }
+}
+
+/// Satu titik jemput (warung) dalam order jastip katalog — case-28.
+///
+/// Satu toko boleh punya banyak warung, jadi 1 order bisa perlu mampir ke
+/// beberapa lokasi fisik. Diturunkan backend dari `warung_id` tiap item
+/// (`JastipTitikJemputService`), BUKAN dari tabel pickup Jastip Custom.
+///
+/// `urutan` cuma untuk penomoran/tampilan — kurir BEBAS mampir dengan
+/// urutan apa pun (keputusan pemilik produk 22 Agustus 2026).
+class JastipTitikJemput {
+  final int? warungId;
+  final String? warungNama;
+  final double lat;
+  final double lng;
+  final int urutan;
+
+  const JastipTitikJemput({
+    required this.lat,
+    required this.lng,
+    required this.urutan,
+    this.warungId,
+    this.warungNama,
+  });
+
+  String get label => warungNama ?? (warungId != null ? 'Warung #$warungId' : 'Toko');
+
+  static JastipTitikJemput? fromJson(Map<String, dynamic> json) {
+    final lat = JastipOrder._toDoubleOrNull(json['lat']);
+    final lng = JastipOrder._toDoubleOrNull(json['lng']);
+    // Titik tanpa koordinat tidak berguna untuk peta — buang, jangan
+    // dipaksa jadi 0,0 (akan menggambar marker di tengah laut).
+    if (lat == null || lng == null) return null;
+
+    return JastipTitikJemput(
+      warungId: JastipOrder._toIntOrNull(json['warung_id']),
+      warungNama: json['warung_nama'] as String?,
+      lat: lat,
+      lng: lng,
+      urutan: JastipOrder._toInt(json['urutan']),
+    );
   }
 }
 

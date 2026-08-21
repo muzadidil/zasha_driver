@@ -1,4 +1,5 @@
 import 'package:zasha_core/zasha_core.dart';
+import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -26,33 +27,64 @@ class _PapanScreenState extends ConsumerState<PapanScreen>
   String _sort = 'Terdekat';
 
   // Branch terlihat di bottom-nav? IndexedStack menjaga branch tetap mounted
-  // — dipakai untuk refresh-on-visible (lihat build()), bukan polling lagi.
+  // — dipakai untuk refresh-on-visible + gating polling fallback (build()).
   bool _branchVisible = true;
+
+  // Polling FALLBACK (case-27). Jalur utama update board tetap event Reverb
+  // (OrderBaru/OrderDibatalkan/OrderDiambil/HargaDinaikkan via
+  // PusherController) — instan. Timer ini cuma pelapis di belakangnya untuk
+  // skenario Pusher gagal diam-diam (fetch kategori gagal → subscribe
+  // di-skip, connect awal gagal, event broadcast tidak nyampai). Tanpa ini
+  // board bisa beku total sampai mitra force-close app.
+  Timer? _fallbackTimer;
+  static const Duration _kFallbackInterval = Duration(seconds: 30);
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    // Refresh SEKALI saat layar dibuka. Update selanjutnya andalkan event
-    // Reverb (OrderBaru/OrderDibatalkan/OrderDiambil/HargaDinaikkan via
-    // PusherController) — TIDAK ada loop polling lagi.
-    WidgetsBinding.instance.addPostFrameCallback((_) => _pollOnce());
+    // Refresh SEKALI saat layar dibuka, lalu nyalakan polling fallback.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _pollOnce();
+      _startFallbackPolling();
+    });
   }
 
   @override
   void dispose() {
+    _stopFallbackPolling();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // Refresh SEKALI saat app kembali ke foreground — bukan loop. Event
-    // Reverb yang mungkin terlewat saat app di-background tertutup di sini.
-    if (state == AppLifecycleState.resumed &&
-        ref.read(mitraSessionProvider).online) {
-      _pollOnce();
+    // Refresh SEKALI saat app kembali ke foreground. Event Reverb yang
+    // mungkin terlewat saat app di-background tertutup di sini.
+    if (state == AppLifecycleState.resumed) {
+      if (ref.read(mitraSessionProvider).online) _pollOnce();
+      _startFallbackPolling();
+    } else {
+      // Background/inactive → matikan timer, jangan buang baterai & kuota.
+      _stopFallbackPolling();
     }
+  }
+
+  /// Nyalakan polling fallback — HANYA saat layar Papan benar-benar visible
+  /// (branch aktif di bottom-nav) & app di foreground. Idempotent.
+  void _startFallbackPolling() {
+    if (!mounted || !_branchVisible) return;
+    if (_fallbackTimer?.isActive == true) return;
+    _fallbackTimer = Timer.periodic(_kFallbackInterval, (_) {
+      if (!mounted) return;
+      if (!ref.read(mitraSessionProvider).online) return;
+      _pollOnce();
+    });
+  }
+
+  void _stopFallbackPolling() {
+    _fallbackTimer?.cancel();
+    _fallbackTimer = null;
   }
 
   Future<void> _pollOnce() async {
@@ -76,7 +108,7 @@ class _PapanScreenState extends ConsumerState<PapanScreen>
     final boardAsync = ref.watch(boardProvider);
 
     // Deteksi visibilitas branch (lihat _branchVisible). Balik ke tab ini
-    // → refresh SEKALI biar data langsung segar (bukan loop).
+    // → refresh sekali + nyalakan lagi polling fallback.
     final visible = TickerMode.valuesOf(context).enabled;
     if (visible != _branchVisible) {
       _branchVisible = visible;
@@ -84,11 +116,14 @@ class _PapanScreenState extends ConsumerState<PapanScreen>
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted) return;
           if (ref.read(mitraSessionProvider).online) _pollOnce();
+          _startFallbackPolling();
         });
+      } else {
+        _stopFallbackPolling();
       }
     }
 
-    // Mitra toggle online → refresh SEKALI (bukan loop).
+    // Mitra toggle online → refresh sekali.
     ref.listen<MitraSession>(mitraSessionProvider, (prev, next) {
       if (prev?.online != next.online && next.online) {
         _pollOnce();

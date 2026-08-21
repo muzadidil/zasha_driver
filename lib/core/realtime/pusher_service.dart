@@ -114,7 +114,9 @@ class PusherService {
       completer.complete(true);
       return true;
     } catch (e) {
-      // SILENT — polling fallback nutup gap.
+      // SILENT — board tetap tertutup polling fallback 30 detik di
+      // papan_screen.dart (case-27). _initCompleter di-null-kan di bawah
+      // supaya connect() berikutnya bisa mencoba ulang dari nol.
       debugPrint('Pusher init failed: $e');
       await _reconnectSub?.cancel();
       _reconnectSub = null;

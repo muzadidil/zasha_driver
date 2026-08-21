@@ -286,6 +286,28 @@ class _PesananTokoDetailScreenState
 
   Widget _buildFullMap(JastipOrder order) {
     final mapBottomPad = MediaQuery.of(context).size.height * 0.40;
+
+    // Case-28 — N titik jemput (1 toko bisa punya banyak warung). Kalau
+    // backend belum mengirim `titik_jemput` (build lama), jatuh balik ke
+    // anchor tunggal tokoLat/tokoLng seperti perilaku sebelumnya.
+    final titik = order.titikJemput;
+    if (titik.isNotEmpty && order.lat != null && order.lng != null) {
+      return RouteTrackingMap(
+        waypoints: [
+          for (final t in titik) ll.LatLng(t.lat, t.lng),
+          ll.LatLng(order.lat!, order.lng!),
+        ],
+        // Tiap titik jemput = bendera kotak-kotak, tujuan akhir = papan
+        // FINISH (keputusan pemilik produk 22 Agustus 2026, case-28 §6b).
+        gayaTitikJemput: GayaTitikJemput.bendera,
+        labels: [
+          for (final t in titik) t.label,
+          'Pelanggan',
+        ],
+        padding: EdgeInsets.only(bottom: mapBottomPad),
+      );
+    }
+
     if (order.tokoLat == null ||
         order.tokoLng == null ||
         order.lat == null ||
@@ -485,6 +507,12 @@ class _PesananTokoDetailScreenState
     // ── BERJALAN: geser + konfirmasi selesai (mitra sudah belanja, antar
     // ke pelanggan). TANPA PIN — cukup tap konfirmasi manual (Gojek-style).
     if (s == 'berjalan') {
+      // Case 26: ada ajuan harga yang masih pending (belum direspons
+      // pelanggan) → JANGAN tampilkan slider selesai dulu. Guard UI ini
+      // cuma UX — jaminan sesungguhnya ada di server (confirmPin() 422).
+      final jumlahPending =
+          order.items.where((it) => it.ajuanMasihPending).length;
+
       return SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
@@ -493,14 +521,37 @@ class _PesananTokoDetailScreenState
             children: [
               _KontakPelangganButtons(order: order),
               const SizedBox(height: 12),
-              SlideToConfirm(
-                label: 'Saya sudah berada di titik lokasi',
-                // JANGAN pakai showPinConfirmSheet (bidding) — endpoint
-                // beda, guard backend bidding wajib status 'sepakat' dan
-                // akan SELALU menolak order jastip yang sudah 'berjalan'.
-                onConfirmed: () =>
-                    showJastipPinConfirmSheet(context, widget.uuid),
-              ),
+              if (jumlahPending > 0)
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                      vertical: 14, horizontal: 16),
+                  decoration: BoxDecoration(
+                    color: AppColors.warning.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                        color: AppColors.warning.withValues(alpha: 0.4)),
+                  ),
+                  child: Text(
+                    'Menunggu $jumlahPending item dikonfirmasi pelanggan '
+                    'sebelum bisa diselesaikan.',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.slate800,
+                    ),
+                  ),
+                )
+              else
+                SlideToConfirm(
+                  label: 'Saya sudah berada di titik lokasi',
+                  // JANGAN pakai showPinConfirmSheet (bidding) — endpoint
+                  // beda, guard backend bidding wajib status 'sepakat' dan
+                  // akan SELALU menolak order jastip yang sudah 'berjalan'.
+                  onConfirmed: () =>
+                      showJastipPinConfirmSheet(context, widget.uuid),
+                ),
             ],
           ),
         ),
@@ -1466,6 +1517,32 @@ class _KoreksiHargaSection extends ConsumerWidget {
           const Text(
             'Kalau harga di lapangan beda dari sini, ajukan harga baru — pelanggan punya 60 detik untuk konfirmasi (diam = otomatis sepakat).',
             style: TextStyle(fontSize: 11.5, color: AppColors.slate400, height: 1.4),
+          ),
+          const SizedBox(height: 8),
+          // Case-28 §6b: kalau pelanggan menolak, barang yang terlanjur
+          // dibeli jadi tanggungan kurir. Paparannya cuma 60 detik (lewat
+          // itu otomatis dianggap sepakat), jadi peringatan singkat ini
+          // sudah cukup — tidak perlu mekanisme ganti rugi.
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: AppColors.warningSoft,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: AppColors.warning.withValues(alpha: 0.35)),
+            ),
+            child: const Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(Icons.warning_amber_rounded, size: 16, color: AppColors.warning),
+                SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Tunggu konfirmasi pelanggan dulu sebelum membeli. Kalau kamu terlanjur beli lalu pelanggan menolak, barangnya jadi tanggunganmu.',
+                    style: TextStyle(fontSize: 11, color: AppColors.slate800, height: 1.4),
+                  ),
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: 10),
           for (final entry in byWarung.entries) ...[

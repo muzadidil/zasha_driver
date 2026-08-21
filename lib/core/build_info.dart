@@ -5,4 +5,4 @@
 /// perubahan bakal ketimpa build berikutnya. Generate ulang manual (tanpa
 /// build APK) via:
 ///   .\build.ps1 -SkipBuild
-const int kCommitCount = 3;
+const int kCommitCount = 7;
