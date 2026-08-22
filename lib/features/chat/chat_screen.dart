@@ -56,6 +56,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     await ref.read(chatNotifierProvider(widget.orderId).notifier).send(text);
   }
 
+  /// Pesan cepat: LANGSUNG kirim, tidak menaruh ke kolom ketik — itu inti
+  /// gunanya (satu tap saat lagi di jalan/pegang motor). Kolom ketik yang
+  /// sedang berisi draft TIDAK diganggu.
+  Future<void> _kirimCepat(String teks) async {
+    if (ref.read(chatNotifierProvider(widget.orderId)).sending) return;
+    await ref.read(chatNotifierProvider(widget.orderId).notifier).send(teks);
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(chatNotifierProvider(widget.orderId));
@@ -65,8 +73,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       _maybeAutoScroll();
     }
     // Snack untuk error transient (network/server).
-    ref.listen<ChatState>(chatNotifierProvider(widget.orderId),
-        (prev, next) {
+    ref.listen<ChatState>(chatNotifierProvider(widget.orderId), (prev, next) {
       if (next.error != null && next.error != prev?.error) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -75,9 +82,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             behavior: SnackBarBehavior.floating,
           ),
         );
-        ref
-            .read(chatNotifierProvider(widget.orderId).notifier)
-            .clearError();
+        ref.read(chatNotifierProvider(widget.orderId).notifier).clearError();
       }
     });
 
@@ -167,10 +172,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               Text(
                 'Mulai chat dengan ${widget.pelangganNama ?? "pelanggan"}.',
                 textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontSize: 13,
-                  color: AppColors.slate600,
-                ),
+                style: const TextStyle(fontSize: 13, color: AppColors.slate600),
               ),
             ],
           ),
@@ -192,8 +194,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             isMe: isMe,
             onRetry: m.status == ChatMessageStatus.failed && m.tempId != null
                 ? () => ref
-                    .read(chatNotifierProvider(widget.orderId).notifier)
-                    .retry(m.tempId!)
+                      .read(chatNotifierProvider(widget.orderId).notifier)
+                      .retry(m.tempId!)
                 : null,
           ),
         );
@@ -211,64 +213,79 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       ),
       decoration: const BoxDecoration(
         color: AppColors.surface,
-        border: Border(
-          top: BorderSide(color: AppColors.slate200, width: 1),
-        ),
+        border: Border(top: BorderSide(color: AppColors.slate200, width: 1)),
       ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.end,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Expanded(
-            child: Container(
-              constraints: const BoxConstraints(maxHeight: 120),
-              decoration: BoxDecoration(
-                color: AppColors.bgWash,
-                borderRadius: BorderRadius.circular(20),
-              ),
-              child: TextField(
-                controller: _ctrl,
-                focusNode: _focus,
-                minLines: 1,
-                maxLines: 4,
-                textInputAction: TextInputAction.newline,
-                inputFormatters: [
-                  LengthLimitingTextInputFormatter(1000),
-                ],
-                decoration: const InputDecoration(
-                  hintText: 'Tulis pesan…',
-                  contentPadding:
-                      EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                  border: InputBorder.none,
-                  isDense: true,
-                ),
-                onSubmitted: (_) => _send(),
-              ),
+          // Pesan cepat — bisa digeser mendatar supaya tidak memakan tinggi
+          // layar chat walau kalimatnya bertambah nanti.
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.only(bottom: 10),
+            child: QuickReplyChips(
+              options: QuickChat.mitra,
+              enabled: !state.sending,
+              onTap: _kirimCepat,
             ),
           ),
-          const SizedBox(width: 8),
-          GestureDetector(
-            onTap: state.sending ? null : _send,
-            child: Container(
-              width: 44,
-              height: 44,
-              decoration: const BoxDecoration(
-                color: AppColors.gold,
-                shape: BoxShape.circle,
-              ),
-              child: state.sending
-                  ? const Padding(
-                      padding: EdgeInsets.all(12),
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Colors.white,
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Expanded(
+                child: Container(
+                  constraints: const BoxConstraints(maxHeight: 120),
+                  decoration: BoxDecoration(
+                    color: AppColors.bgWash,
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: TextField(
+                    controller: _ctrl,
+                    focusNode: _focus,
+                    minLines: 1,
+                    maxLines: 4,
+                    textInputAction: TextInputAction.newline,
+                    inputFormatters: [LengthLimitingTextInputFormatter(1000)],
+                    decoration: const InputDecoration(
+                      hintText: 'Tulis pesan…',
+                      contentPadding: EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 12,
                       ),
-                    )
-                  : const Icon(
-                      Icons.send_rounded,
-                      color: Colors.white,
-                      size: 20,
+                      border: InputBorder.none,
+                      isDense: true,
                     ),
-            ),
+                    onSubmitted: (_) => _send(),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              GestureDetector(
+                onTap: state.sending ? null : _send,
+                child: Container(
+                  width: 44,
+                  height: 44,
+                  decoration: const BoxDecoration(
+                    color: AppColors.gold,
+                    shape: BoxShape.circle,
+                  ),
+                  child: state.sending
+                      ? const Padding(
+                          padding: EdgeInsets.all(12),
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(
+                          Icons.send_rounded,
+                          color: Colors.white,
+                          size: 20,
+                        ),
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -311,8 +328,7 @@ class _MessageBubble extends StatelessWidget {
     final isRead = message.readAt != null;
 
     return Row(
-      mainAxisAlignment:
-          isMe ? MainAxisAlignment.end : MainAxisAlignment.start,
+      mainAxisAlignment: isMe ? MainAxisAlignment.end : MainAxisAlignment.start,
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
         Flexible(
@@ -324,21 +340,17 @@ class _MessageBubble extends StatelessWidget {
                   maxWidth: MediaQuery.of(context).size.width * 0.72,
                 ),
                 padding: const EdgeInsets.symmetric(
-                    horizontal: 14, vertical: 10),
+                  horizontal: 14,
+                  vertical: 10,
+                ),
                 decoration: BoxDecoration(
                   color: bg,
                   borderRadius: radius,
-                  border: isMe
-                      ? null
-                      : Border.all(color: AppColors.slate200),
+                  border: isMe ? null : Border.all(color: AppColors.slate200),
                 ),
                 child: Text(
                   message.message,
-                  style: TextStyle(
-                    fontSize: 14,
-                    height: 1.35,
-                    color: fg,
-                  ),
+                  style: TextStyle(fontSize: 14, height: 1.35, color: fg),
                 ),
               ),
               Padding(

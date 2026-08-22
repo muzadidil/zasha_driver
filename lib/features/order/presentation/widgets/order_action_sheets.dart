@@ -254,10 +254,8 @@ class _PinConfirmSheetState extends ConsumerState<PinConfirmSheet> {
                               ? null
                               : () => Navigator.pop(context),
                           style: OutlinedButton.styleFrom(
-                            padding:
-                                const EdgeInsets.symmetric(vertical: 14),
-                            side:
-                                const BorderSide(color: AppColors.slate200),
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                            side: const BorderSide(color: AppColors.slate200),
                             foregroundColor: AppColors.slate600,
                           ),
                           child: const Text('Batal'),
@@ -269,8 +267,7 @@ class _PinConfirmSheetState extends ConsumerState<PinConfirmSheet> {
                           onPressed: _submitting ? null : _submit,
                           style: ElevatedButton.styleFrom(
                             backgroundColor: AppColors.success,
-                            padding:
-                                const EdgeInsets.symmetric(vertical: 14),
+                            padding: const EdgeInsets.symmetric(vertical: 14),
                           ),
                           child: _submitting
                               ? const SizedBox(
@@ -283,8 +280,7 @@ class _PinConfirmSheetState extends ConsumerState<PinConfirmSheet> {
                                 )
                               : const Text(
                                   'Konfirmasi',
-                                  style: TextStyle(
-                                      fontWeight: FontWeight.w800),
+                                  style: TextStyle(fontWeight: FontWeight.w800),
                                 ),
                         ),
                       ),
@@ -344,11 +340,18 @@ class _PinConfirmSheetState extends ConsumerState<PinConfirmSheet> {
           ),
           child: Column(
             children: [
-              _row('Komisi dipotong', Formatters.rupiah(res.komisiDipotong),
-                  color: AppColors.danger),
+              _row(
+                'Komisi dipotong',
+                Formatters.rupiah(res.komisiDipotong),
+                color: AppColors.danger,
+              ),
               const SizedBox(height: 6),
-              _row('Saldo sekarang', Formatters.rupiah(res.saldo),
-                  color: AppColors.slate800, bold: true),
+              _row(
+                'Saldo sekarang',
+                Formatters.rupiah(res.saldo),
+                color: AppColors.slate800,
+                bold: true,
+              ),
             ],
           ),
         ),
@@ -374,27 +377,29 @@ class _PinConfirmSheetState extends ConsumerState<PinConfirmSheet> {
     );
   }
 
-  Widget _row(String label, String value,
-          {Color color = AppColors.slate800, bool bold = false}) =>
-      Row(
-        children: [
-          Expanded(
-            child: Text(
-              label,
-              style:
-                  const TextStyle(fontSize: 12, color: AppColors.slate600),
-            ),
-          ),
-          Text(
-            value,
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: bold ? FontWeight.w800 : FontWeight.w700,
-              color: color,
-            ),
-          ),
-        ],
-      );
+  Widget _row(
+    String label,
+    String value, {
+    Color color = AppColors.slate800,
+    bool bold = false,
+  }) => Row(
+    children: [
+      Expanded(
+        child: Text(
+          label,
+          style: const TextStyle(fontSize: 12, color: AppColors.slate600),
+        ),
+      ),
+      Text(
+        value,
+        style: TextStyle(
+          fontSize: 14,
+          fontWeight: bold ? FontWeight.w800 : FontWeight.w700,
+          color: color,
+        ),
+      ),
+    ],
+  );
 }
 
 // ════════════════════════════════════════════════════════════════════════
@@ -442,9 +447,7 @@ class _BatalSheetState extends ConsumerState<BatalSheet> {
     });
 
     try {
-      await ref
-          .read(biddingMitraRepositoryProvider)
-          .batal(widget.uuid, reason);
+      await ref.read(biddingMitraRepositoryProvider).batal(widget.uuid, reason);
       // Sheet bisa ketutup selama request → guard sebelum sentuh ref/UI.
       // Tidak ada efek kritis di sini (board/myOrders di-cover polling).
       if (!mounted) return;
@@ -535,8 +538,7 @@ class _BatalSheetState extends ConsumerState<BatalSheet> {
             children: [
               Expanded(
                 child: OutlinedButton(
-                  onPressed:
-                      _submitting ? null : () => Navigator.pop(context),
+                  onPressed: _submitting ? null : () => Navigator.pop(context),
                   style: OutlinedButton.styleFrom(
                     padding: const EdgeInsets.symmetric(vertical: 14),
                     side: const BorderSide(color: AppColors.slate200),
@@ -606,6 +608,29 @@ class _RatingPelangganSheetState extends ConsumerState<RatingPelangganSheet> {
   bool _submitting = false;
   String? _error;
 
+  /// Ulasan cepat yang sedang dipilih (mode radio, lihat QuickReplyChips).
+  /// Isinya ikut ditulis ke _komentarCtrl supaya TIDAK perlu kolom baru di
+  /// backend — tetap satu string `komentar` seperti sebelumnya.
+  String? _ulasanCepat;
+
+  /// Tap chip: isi/kosongkan kolom komentar. Kalau user sudah mengetik
+  /// manual sesuatu yang BUKAN hasil chip, jangan ditimpa diam-diam —
+  /// chip hanya menambah di baris baru.
+  void _pilihUlasanCepat(String? teks) {
+    final manual = _komentarCtrl.text.trim() == (_ulasanCepat ?? '')
+        ? ''
+        : _komentarCtrl.text.trim();
+
+    setState(() {
+      _ulasanCepat = teks;
+      _error = null;
+      _komentarCtrl.text = [?teks, if (manual.isNotEmpty) manual].join('\n');
+      _komentarCtrl.selection = TextSelection.fromPosition(
+        TextPosition(offset: _komentarCtrl.text.length),
+      );
+    });
+  }
+
   @override
   void dispose() {
     _komentarCtrl.dispose();
@@ -631,7 +656,9 @@ class _RatingPelangganSheetState extends ConsumerState<RatingPelangganSheet> {
     });
 
     try {
-      await ref.read(biddingMitraRepositoryProvider).ratePelanggan(
+      await ref
+          .read(biddingMitraRepositoryProvider)
+          .ratePelanggan(
             widget.uuid,
             _bintang,
             komentar.isEmpty ? null : komentar,
@@ -732,9 +759,15 @@ class _RatingPelangganSheetState extends ConsumerState<RatingPelangganSheet> {
             children: List.generate(5, (i) {
               final filled = i < _bintang;
               return GestureDetector(
+                // Ganti bintang → daftar ulasan cepat ikut berubah, jadi
+                // pilihan lama dibatalkan (bisa jadi sudah tidak ada di
+                // daftar baru).
                 onTap: _submitting
                     ? null
-                    : () => setState(() => _bintang = i + 1),
+                    : () {
+                        setState(() => _bintang = i + 1);
+                        _pilihUlasanCepat(null);
+                      },
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 4),
                   child: Icon(
@@ -746,7 +779,14 @@ class _RatingPelangganSheetState extends ConsumerState<RatingPelangganSheet> {
               );
             }),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
+          QuickReplyChips(
+            options: QuickReview.untukPelanggan(_bintang),
+            selected: _ulasanCepat,
+            enabled: !_submitting,
+            onSelected: _pilihUlasanCepat,
+          ),
+          const SizedBox(height: 14),
           TextField(
             controller: _komentarCtrl,
             enabled: !_submitting,
@@ -765,8 +805,7 @@ class _RatingPelangganSheetState extends ConsumerState<RatingPelangganSheet> {
             children: [
               Expanded(
                 child: OutlinedButton(
-                  onPressed:
-                      _submitting ? null : () => Navigator.pop(context),
+                  onPressed: _submitting ? null : () => Navigator.pop(context),
                   style: OutlinedButton.styleFrom(
                     padding: const EdgeInsets.symmetric(vertical: 14),
                     side: const BorderSide(color: AppColors.slate200),
